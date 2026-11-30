@@ -46,17 +46,23 @@ export default function PaymentSection({ value, onChange, total = 0 }) {
   };
 
   const chooseReceipt = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) return;
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      quality: 0.8,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        quality: 1,
+        exif: false,
+        base64: false,
+      });
 
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      notifyChange("receipt", result.assets[0]);
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        notifyChange("receipt", result.assets[0]);
+      }
+    } catch (err) {
+      console.warn("Receipt picker error:", err);
     }
   };
 

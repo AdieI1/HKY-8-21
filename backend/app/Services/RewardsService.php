@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\Delivery;
 use App\Models\DeliveryRequest;
 use App\Models\Review;
+use App\Models\SystemSetting;
+use Carbon\Carbon;
 
 class RewardsService
 {
@@ -13,6 +15,63 @@ class RewardsService
     public const TOP5_VOUCHER_AMOUNT = 200;
     public const MIN_TRIP_FOR_VOUCHER = 1500;
     public const TOP_CUSTOMER_LIMIT = 5;
+
+    /**
+     * Resolve Admin-configured Rank #1 Driver reward settings
+     * (cash, sack_of_rice, or both + reward duration / valid_until date).
+     */
+    public static function getDriverRewardConfig(): array
+    {
+        $settings = SystemSetting::getSettings();
+        $raw = is_array($settings->system_config['driver_reward'] ?? null)
+            ? $settings->system_config['driver_reward']
+            : [];
+
+        $rewardType = strtolower((string) ($raw['reward_type'] ?? 'cash'));
+        if (!in_array($rewardType, ['cash', 'sack_of_rice', 'both'], true)) {
+            $rewardType = 'cash';
+        }
+
+        $cashAmount = max(0, (float) ($raw['cash_amount'] ?? self::DRIVER_BONUS_AMOUNT));
+        $riceSacks = max(1, (int) ($raw['rice_sacks'] ?? 1));
+        $riceBase = trim((string) ($raw['rice_label'] ?? 'Sack of Rice (50kg)')) ?: 'Sack of Rice (50kg)';
+        $riceDisplay = $riceSacks > 1
+            ? "{$riceSacks} Sacks of Rice (50kg)"
+            : (str_starts_with($riceBase, '1 ') ? $riceBase : "1 {$riceBase}");
+
+        $cashDisplay = '₱' . number_format($cashAmount, 0) . ' Cash Reward';
+
+        $rewardLabel = match ($rewardType) {
+            'sack_of_rice' => $riceDisplay,
+            'both' => '₱' . number_format($cashAmount, 0) . " Cash + {$riceDisplay}",
+            default => $cashDisplay,
+        };
+
+        $validUntil = !empty($raw['valid_until']) ? (string) $raw['valid_until'] : now()->endOfMonth()->toDateString();
+        $validUntilLabel = null;
+        $isActive = true;
+        try {
+            $parsed = Carbon::parse($validUntil)->endOfDay();
+            $validUntil = $parsed->toDateString();
+            $validUntilLabel = 'Valid until ' . $parsed->format('M d, Y');
+            $isActive = now()->lte($parsed);
+        } catch (\Throwable $e) {
+            $validUntil = now()->endOfMonth()->toDateString();
+            $validUntilLabel = 'Valid until ' . now()->endOfMonth()->format('M d, Y');
+        }
+
+        return [
+            'reward_type' => $rewardType,
+            'cash_amount' => $rewardType === 'sack_of_rice' ? 0 : $cashAmount,
+            'configured_cash_amount' => $cashAmount,
+            'rice_sacks' => $rewardType === 'cash' ? 0 : $riceSacks,
+            'rice_label' => $riceDisplay,
+            'reward_label' => $rewardLabel,
+            'valid_until' => $validUntil,
+            'valid_until_label' => $validUntilLabel,
+            'is_active' => $isActive,
+        ];
+    }
 
     /**
      * Compute the current Top 1 Driver, Top 5 VIP Customers leaderboard,
@@ -92,6 +151,8 @@ class RewardsService
             return $a['driver_id'] <=> $b['driver_id'];
         });
 
+        $driverRewardConfig = self::getDriverRewardConfig();
+
         $topDriver = null;
         if (!empty($rankedDrivers)) {
             $first = $rankedDrivers[0];
@@ -109,7 +170,15 @@ class RewardsService
                 'rating' => $avgRating,
                 'review_count' => count($first['ratings']),
                 'badge' => '#1 Top Driver',
-                'bonus_amount' => self::DRIVER_BONUS_AMOUNT,
+                'bonus_amount' => $driverRewardConfig['cash_amount'],
+                'reward_type' => $driverRewardConfig['reward_type'],
+                'cash_amount' => $driverRewardConfig['cash_amount'],
+                'rice_sacks' => $driverRewardConfig['rice_sacks'],
+                'rice_label' => $driverRewardConfig['rice_label'],
+                'reward_label' => $driverRewardConfig['reward_label'],
+                'valid_until' => $driverRewardConfig['valid_until'],
+                'valid_until_label' => $driverRewardConfig['valid_until_label'],
+                'is_reward_active' => $driverRewardConfig['is_active'],
             ];
         }
 
@@ -150,8 +219,14 @@ class RewardsService
             'period_label' => now()->format('F Y'),
             'top_driver' => $topDriver,
             'top_customers' => $topCustomers,
+            'driver_reward_config' => $driverRewardConfig,
             'rules' => [
-                'driver_bonus_amount' => self::DRIVER_BONUS_AMOUNT,
+                'driver_bonus_amount' => $driverRewardConfig['cash_amount'],
+                'driver_reward_type' => $driverRewardConfig['reward_type'],
+                'driver_reward_label' => $driverRewardConfig['reward_label'],
+                'driver_reward_valid_until' => $driverRewardConfig['valid_until'],
+                'driver_reward_valid_until_label' => $driverRewardConfig['valid_until_label'],
+                'driver_reward_active' => $driverRewardConfig['is_active'],
                 'rank1_voucher_amount' => self::TOP1_VOUCHER_AMOUNT,
                 'top5_voucher_amount' => self::TOP5_VOUCHER_AMOUNT,
                 'min_trip_amount' => self::MIN_TRIP_FOR_VOUCHER,
@@ -222,14 +297,22 @@ class RewardsService
     {
         $summary = self::getLeaderboardSummary();
         $topDriver = $summary['top_driver'];
+        $cfg = $summary['driver_reward_config'] ?? self::getDriverRewardConfig();
         $isTopDriver = $driverId && $topDriver && (int) $topDriver['driver_id'] === (int) $driverId;
 
         return [
             'is_top_driver' => (bool) $isTopDriver,
             'rank' => $isTopDriver ? 1 : null,
             'badge' => $isTopDriver ? ($topDriver['badge'] ?? '#1 Top Driver') : null,
-            'bonus_amount' => $isTopDriver ? self::DRIVER_BONUS_AMOUNT : 0,
-            'target_bonus_amount' => self::DRIVER_BONUS_AMOUNT,
+            'bonus_amount' => $isTopDriver ? $cfg['cash_amount'] : 0,
+            'target_bonus_amount' => $cfg['cash_amount'],
+            'reward_type' => $cfg['reward_type'],
+            'rice_sacks' => $isTopDriver ? $cfg['rice_sacks'] : 0,
+            'rice_label' => $cfg['rice_label'],
+            'reward_label' => $cfg['reward_label'],
+            'valid_until' => $cfg['valid_until'],
+            'valid_until_label' => $cfg['valid_until_label'],
+            'is_reward_active' => $cfg['is_active'],
             'completed_deliveries' => $isTopDriver ? $topDriver['completed_deliveries'] : null,
             'rating' => $isTopDriver ? $topDriver['rating'] : null,
             'top_driver_name' => $topDriver['full_name'] ?? null,

@@ -236,6 +236,8 @@ class VehicleMaintenanceController extends Controller
             );
         }
 
+        \App\Services\SystemRuleEvaluator::resetThrottle();
+
         return response()->json(
             $maintenance->load(['vehicle', 'part', 'maintainer', 'partsUsages.part']),
             201

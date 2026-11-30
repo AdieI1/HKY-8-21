@@ -100,44 +100,56 @@ export default function Profile() {
         {
           text: "Take Photo",
           onPress: async () => {
-            const { status } = await ImagePicker.requestCameraPermissionsAsync();
-            if (status !== "granted") {
-              Alert.alert(
-                "Permission Denied",
-                "Camera access is required to take a new profile photo."
-              );
-              return;
-            }
-            const res = await ImagePicker.launchCameraAsync({
-              allowsEditing: true,
-              aspect: [1, 1],
-              quality: 0.8,
-            });
-            if (!res.canceled && res.assets?.[0]) {
-              await uploadAvatar(res.assets[0]);
+            try {
+              const { status } = await ImagePicker.requestCameraPermissionsAsync();
+              if (status !== "granted") {
+                Alert.alert(
+                  "Permission Denied",
+                  "Camera access is required to take a new profile photo."
+                );
+                return;
+              }
+              // quality: 1 + allowsEditing: false prevents Android Bitmap OOM & crop intent crashes
+              const res = await ImagePicker.launchCameraAsync({
+                mediaTypes: ["images"],
+                allowsEditing: false,
+                quality: 1,
+                exif: false,
+                base64: false,
+              });
+              if (!res.canceled && res.assets?.[0]) {
+                await uploadAvatar(res.assets[0]);
+              }
+            } catch (err) {
+              Alert.alert("Camera Error", err?.message || "Could not take photo.");
             }
           },
         },
         {
           text: "Choose from Library",
           onPress: async () => {
-            const { status } =
-              await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (status !== "granted") {
-              Alert.alert(
-                "Permission Denied",
-                "Gallery access is required to select a profile photo."
-              );
-              return;
-            }
-            const res = await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ImagePicker.MediaTypeOptions.Images,
-              allowsEditing: true,
-              aspect: [1, 1],
-              quality: 0.8,
-            });
-            if (!res.canceled && res.assets?.[0]) {
-              await uploadAvatar(res.assets[0]);
+            try {
+              const { status } =
+                await ImagePicker.requestMediaLibraryPermissionsAsync();
+              if (status !== "granted") {
+                Alert.alert(
+                  "Permission Denied",
+                  "Gallery access is required to select a profile photo."
+                );
+                return;
+              }
+              const res = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ["images"],
+                allowsEditing: false,
+                quality: 1,
+                exif: false,
+                base64: false,
+              });
+              if (!res.canceled && res.assets?.[0]) {
+                await uploadAvatar(res.assets[0]);
+              }
+            } catch (err) {
+              Alert.alert("Photo Error", err?.message || "Could not select photo.");
             }
           },
         },

@@ -25,6 +25,7 @@ import {
   HAZARD_CATEGORIES,
   isZoneNearRoute,
   findNearestUpcomingHazard,
+  fetchLiveDangerZones,
 } from "../../src/utils/dangerZones";
 import {
   STEEPNESS_CONFIG,
@@ -61,8 +62,24 @@ export default function NavigationMap({
   const [roadCoordinates, setRoadCoordinates] = useState([]);
   const [deliveryCoordinates, setDeliveryCoordinates] = useState([]);
   const [steepnessSegments, setSteepnessSegments] = useState([]);
+  const [dangerZones, setDangerZones] = useState(DEFAULT_DANGER_ZONES);
+  const dangerZonesRef = useRef(DEFAULT_DANGER_ZONES);
   const [routeInfo, setRouteInfo] = useState({ distanceKm: 0, durationMins: 0 });
   const [initialZoomDone, setInitialZoomDone] = useState(false);
+
+  // Auto-sync live danger zones (including OpenStreetMap road constructions) on mount
+  useEffect(() => {
+    let active = true;
+    fetchLiveDangerZones().then((zones) => {
+      if (active && Array.isArray(zones) && zones.length > 0) {
+        dangerZonesRef.current = zones;
+        setDangerZones(zones);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const prevLocationRef = useRef(null);
 
@@ -219,8 +236,8 @@ export default function NavigationMap({
           setCurrentLocation(newCoord);
           onLocationChangeRef.current?.(newCoord);
 
-          // Check proximity to upcoming danger zones
-          const nearbyHazard = findNearestUpcomingHazard(newCoord, DEFAULT_DANGER_ZONES, 1.8);
+          // Check proximity to upcoming danger zones (including live OSM road constructions)
+          const nearbyHazard = findNearestUpcomingHazard(newCoord, dangerZonesRef.current, 1.8);
           onHazardAlertRef.current?.(nearbyHazard);
 
           // -------------------------------------------------------------
@@ -502,11 +519,11 @@ export default function NavigationMap({
     }
   }, [currentLocation, heading]);
 
-  // Danger zones to show (zones near the route or nearby)
+  // Danger zones to show (zones near the route or nearby — includes live OSM road constructions)
   const visibleDangerZones = useMemo(() => {
-    if (roadCoordinates.length === 0) return DEFAULT_DANGER_ZONES.slice(0, 4);
-    return DEFAULT_DANGER_ZONES.filter((zone) => isZoneNearRoute(zone, roadCoordinates, 4.0));
-  }, [roadCoordinates]);
+    if (roadCoordinates.length === 0) return dangerZones.slice(0, 6);
+    return dangerZones.filter((zone) => isZoneNearRoute(zone, roadCoordinates, 4.0));
+  }, [roadCoordinates, dangerZones]);
 
   const initialRegion = {
     latitude: currentLocation?.latitude || pickup?.latitude || DEFAULT_HQ_COORDINATES.latitude,

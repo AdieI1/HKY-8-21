@@ -5,6 +5,7 @@ import api from '../api/api-client';
 import NotificationBell from '../components/NotificationBell';
 import TableSkeleton from '../components/TableSkeleton';
 import ExportMenu from '../components/ExportMenu';
+import { exportTabularPdf } from '../utils/reportExport';
 import AnalyticsOverviewModal from '../components/analytics/AnalyticsOverviewModal';
 import CustomerRatingsModal from '../components/analytics/CustomerRatingsModal';
 import ClaimsRefundsModal from '../components/analytics/ClaimsRefundsModal';
@@ -59,6 +60,7 @@ function AnalyticsPage() {
   const [showClaimsModal, setShowClaimsModal] = useState(false);
   const [showCompletionModal, setShowCompletionModal] = useState(false);
   const [incidents, setIncidents] = useState([]);
+  const [rewardSummary, setRewardSummary] = useState(null);
   const PAGE_SIZE = 8;
 
   const authUser = useMemo(() => {
@@ -103,6 +105,7 @@ function AnalyticsPage() {
       { key: 'reviews', url: '/reviews', setter: setReviews },
       { key: 'vehicle-maintenance', url: '/vehicle-maintenance', setter: setMaintenance },
       { key: 'incident-reports', url: '/incident-reports', setter: setIncidents },
+      { key: 'rewards-summary', url: '/rewards/summary', setter: setRewardSummary },
     ];
 
     const results = await Promise.allSettled(endpoints.map((e) => api.get(e.url)));
@@ -815,25 +818,51 @@ function AnalyticsPage() {
                       )}
                     </p>
                     <p className="leader-metric-p" style={{ color: '#64748b', fontSize: 12 }}>License: {topDriver.driver?.license_number || '—'}</p>
-                    {topDriver.completed > 0 && (
-                      <div
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          marginTop: 4,
-                          padding: '4px 10px',
-                          borderRadius: 8,
-                          background: '#ECFDF5',
-                          color: '#047857',
-                          border: '1px solid #A7F3D0',
-                          fontSize: 12,
-                          fontWeight: 700,
-                        }}
-                      >
-                        <i className="fas fa-gift"></i> Reward: ₱1,000 Performance Bonus
-                      </div>
-                    )}
+                    {topDriver.completed > 0 && (() => {
+                      const rewardCfg = rewardSummary?.driver_reward_config || rewardSummary?.top_driver || {};
+                      const rewardText = rewardCfg.reward_label || '₱1,000 Cash Reward';
+                      const validLabel = rewardCfg.valid_until_label || '';
+                      return (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '4px 10px',
+                              borderRadius: 8,
+                              background: '#ECFDF5',
+                              color: '#047857',
+                              border: '1px solid #A7F3D0',
+                              fontSize: 12,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <i className="fas fa-gift"></i> Reward: {rewardText}
+                            {validLabel ? <span style={{ fontWeight: 600, color: '#065F46' }}>({validLabel})</span> : null}
+                          </div>
+                          {isAdmin && (
+                            <Link
+                              to="/settings?tab=pricing"
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: '#b91c1c',
+                                textDecoration: 'none',
+                                padding: '4px 8px',
+                                borderRadius: 6,
+                                background: '#fef2f2',
+                                border: '1px solid #fecaca',
+                              }}
+                              title="Change Rank #1 driver reward (Cash, Sack of Rice, or Both) and duration"
+                            >
+                              <i className="fas fa-sliders-h" style={{ marginRight: 4 }}></i>
+                              Configure Reward
+                            </Link>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               ) : (
@@ -1379,8 +1408,85 @@ function AnalyticsPage() {
                 <button
                   type="button"
                   className="btn-report-print"
-                  onClick={() => window.print()}
-                  title="Print or Save to PDF via Browser Dialog"
+                  onClick={() => {
+                    const docRef = `REP-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                    exportTabularPdf({
+                      filename: `HJY-Analytics-Report-${now.toISOString().slice(0, 10)}`,
+                      title: 'Official Business Analytics & Fleet Operations Report',
+                      subtitle: periodLabel,
+                      docRef,
+                      generatedBy: adminName,
+                      summary: [
+                        { label: 'Total Deliveries', value: statsPool.length, format: 'integer' },
+                        { label: 'Gross Revenue', value: periodRevenue, format: 'currency' },
+                        { label: 'Driver Trip Costs', value: totalFuelAllowance, format: 'currency' },
+                        { label: 'Client Satisfaction', value: avgRating ? `${avgRating} / 5.0` : '5.0 / 5.0' },
+                        { label: 'Fleet Maintenance Records', value: maintenance.length, format: 'integer' },
+                      ],
+                      tables: [
+                        {
+                          title: 'Operational & Fleet Highlights',
+                          columns: [
+                            { header: 'Category', align: 'left', bold: true },
+                            { header: 'Name / Details', align: 'left' },
+                            { header: 'Metric', align: 'left' },
+                            { header: 'Status', align: 'center' },
+                          ],
+                          rows: [
+                            [
+                              'Top Performing Driver',
+                              topDriver ? (topDriver.driver?.user?.full_name || 'Driver') : 'No driver recorded',
+                              topDriver ? `${topDriver.completed} completed trips (${topDriver.rating || '5.0'} / 5)` : '—',
+                              'High Efficiency',
+                            ],
+                            [
+                              'Most Active Vehicle',
+                              topVehicle ? `${topVehicle.vehicle?.model} (${topVehicle.vehicle?.plate_number})` : 'No vehicle recorded',
+                              topVehicle ? `${topVehicle.trips} trips completed` : '—',
+                              topVehicle?.scheduledMaintenance ? 'Maintenance Scheduled' : topVehicle?.suggestMaintenance ? 'Maintenance Suggested' : 'Operational',
+                            ],
+                            [
+                              '#1 Ranked Customer',
+                              topCustomer ? topCustomer.customer?.full_name : 'No client recorded',
+                              topCustomer ? `${topCustomer.requests} requests (${formatMoney(topCustomer.spend)})` : '—',
+                              'VIP Commercial',
+                            ],
+                          ],
+                        },
+                        {
+                          title: 'Delivery Audit Ledger',
+                          columns: [
+                            { header: 'Tracking #', align: 'center', bold: true },
+                            { header: 'Date', align: 'center' },
+                            { header: 'Vehicle', align: 'left' },
+                            { header: 'Driver', align: 'left' },
+                            { header: 'Trip Cost (PHP)', align: 'right', format: 'currency' },
+                            { header: 'Trip Revenue (PHP)', align: 'right', format: 'currency' },
+                            { header: 'Payment', align: 'center' },
+                          ],
+                          rows: statsPool.map((del) => [
+                            deliveryCode(del.delivery_id),
+                            formatDate(del.trip_date || del.created_at),
+                            `${del.vehicle?.model || 'Truck'} (${del.vehicle?.plate_number || '—'})`,
+                            del.driver?.user?.full_name || 'Assigned Driver',
+                            Number(del.fuel_allowance || 0),
+                            Number(del.trip_cost || 0),
+                            (del.payment_verification || 'pending').toUpperCase(),
+                          ]),
+                          totalsRow: [
+                            'TOTAL',
+                            '',
+                            `${statsPool.length} deliveries`,
+                            '',
+                            totalFuelAllowance,
+                            periodRevenue,
+                            '',
+                          ],
+                        },
+                      ],
+                    });
+                  }}
+                  title="Print or Save as Tabular PDF"
                 >
                   <i className="fas fa-print"></i>
                   <span>Print / Save as PDF</span>

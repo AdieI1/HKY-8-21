@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { exportTabularPdf } from '../../utils/reportExport';
 
 function getDeliveryCategory(d) {
   if (d.status === 'completed') return 'completed';
@@ -733,8 +734,54 @@ export default function CompletionRateModal({
                 <button
                   type="button"
                   className="btn-report-print"
-                  onClick={() => window.print()}
-                  title="Print or Save to PDF via Browser Dialog"
+                  onClick={() => {
+                    const today = new Date();
+                    const docRef = `REP-COMP-${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                    exportTabularPdf({
+                      filename: `HJY-Completion-Rate-Audit-${today.toISOString().slice(0, 10)}`,
+                      title: 'Official Fleet Completion Rate & Fulfillment Audit Report',
+                      subtitle: periodLabel,
+                      docRef,
+                      summary: [
+                        { label: 'Completion Rate', value: `${completionPct}% (${exactPct}% exact)` },
+                        { label: 'Total Deliveries', value: deliveries.length, format: 'integer' },
+                        { label: 'Completed Deliveries', value: completedCount, format: 'integer' },
+                        { label: 'In Transit', value: inProgressCount, format: 'integer' },
+                        { label: 'Pending Dispatch', value: pendingCount, format: 'integer' },
+                        { label: 'Issues / Cancelled', value: issuesCount, format: 'integer' },
+                      ],
+                      tables: [
+                        {
+                          title: 'Detailed Deliveries Fulfillment Log',
+                          columns: [
+                            { header: 'Trip ID', align: 'center', bold: true },
+                            { header: 'Customer', align: 'left' },
+                            { header: 'Cargo', align: 'left' },
+                            { header: 'Route', align: 'left' },
+                            { header: 'Driver', align: 'left' },
+                            { header: 'Vehicle Plate', align: 'center' },
+                            { header: 'Status', align: 'center' },
+                            { header: 'Fulfillment Details', align: 'left' },
+                          ],
+                          rows: deliveries.map((d) => {
+                            const badge = getStatusBadge(d.status, d.is_delayed);
+                            const explanation = getCompletionExplanation(d);
+                            return [
+                              `DLV${String(d.delivery_id).padStart(4, '0')}`,
+                              d.request?.customer?.full_name || 'Customer',
+                              d.request?.item_name || d.request?.cargo_type || 'Cargo',
+                              formatRoute(d.request?.pickup_address, d.request?.dropoff_address),
+                              d.driver?.user?.full_name || 'Unassigned',
+                              d.vehicle?.plate_number || '—',
+                              badge.label,
+                              explanation,
+                            ];
+                          }),
+                        },
+                      ],
+                    });
+                  }}
+                  title="Print or Save as Tabular PDF"
                 >
                   <i className="fas fa-print"></i>
                   <span>Print / Save as PDF</span>

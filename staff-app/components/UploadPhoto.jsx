@@ -17,38 +17,44 @@ export default function UploadPhoto({
   const { theme, darkMode } = useTheme();
 
   const pickPhotos = async () => {
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-    const permission =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission Required",
+          "Please allow photo library access to upload inspection photos."
+        );
 
-    if (!permission.granted) {
-      Alert.alert(
-        "Permission Required",
-        "Please allow photo library access to upload inspection photos."
+        return;
+      }
+
+      const result =
+        await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          allowsEditing: false,
+          allowsMultipleSelection: true,
+          quality: 1,
+          exif: false,
+          base64: false,
+        });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const selectedPhotos = result.assets.map(
+        (asset) => asset.uri
       );
 
-      return;
+      onPhotosChange([
+        ...photos,
+        ...selectedPhotos,
+      ]);
+    } catch (err) {
+      Alert.alert("Photo Error", err?.message || "Could not select photos.");
     }
-
-    const result =
-      await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsMultipleSelection: true,
-        quality: 0.8,
-      });
-
-    if (result.canceled) {
-      return;
-    }
-
-    const selectedPhotos = result.assets.map(
-      (asset) => asset.uri
-    );
-
-    onPhotosChange([
-      ...photos,
-      ...selectedPhotos,
-    ]);
   };
 
 

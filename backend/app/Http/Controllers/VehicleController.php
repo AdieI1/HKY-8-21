@@ -25,12 +25,24 @@ class VehicleController extends Controller
             'maintenances.partsUsages.part',
             'deliveries.driver.user',
             'deliveries.checklists',
+            'compliancePermits',
         ])->get();
     }
 
     public function store(Request $request)
     {
-        $fieldsToUppercase = ['plate_number', 'engine_number', 'chassis_number', 'vehicle_category', 'insurance_policy_number', 'or_number', 'cr_number'];
+        $fieldsToUppercase = [
+            'plate_number',
+            'engine_number',
+            'chassis_number',
+            'vehicle_category',
+            'insurance_policy_number',
+            'tpl_policy_number',
+            'pto_permit_number',
+            'ppa_permit_number',
+            'or_number',
+            'cr_number',
+        ];
         $toMerge = [];
         foreach ($fieldsToUppercase as $f) {
             if ($request->has($f) && !is_null($request->$f)) {
@@ -46,9 +58,11 @@ class VehicleController extends Controller
 
         $validated = $request->validate([
             'plate_number' => ['required', 'string', 'regex:/^[A-Z]{3}-\d{3,4}$/', 'unique:vehicles,plate_number'],
+            'vehicle_name' => 'nullable|string|max:150',
             'engine_number' => ['required', 'string', 'min:10', 'max:14', 'regex:/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{3,6}-(?=.*\d)[A-Z0-9]{5,7}$/', 'unique:vehicles,engine_number'],
             'chassis_number' => ['required', 'string', 'min:10', 'max:17', 'regex:/^(?:[A-Z]{2,4}[A-Z0-9]{1,4}-\d{5,7}|(?=.*[A-Z])(?=.*\d)[A-HJ-NPR-Z0-9]{17})$/', 'unique:vehicles,chassis_number'],
             'model' => 'required|string|max:100',
+            'trim_type' => 'nullable|string|max:100',
             'brand' => 'nullable|string|max:100',
             'year_model' => 'nullable|integer|min:1901|max:' . ((int) date('Y') + 1),
             'vehicle_type' => 'required|string|max:50',
@@ -65,6 +79,10 @@ class VehicleController extends Controller
             'odometer_reading' => 'nullable|numeric',
             'fuel_type' => 'required|in:diesel,gasoline,electric,hybrid',
             'condition' => 'nullable|string|max:30',
+            'ownership_type' => 'nullable|string|max:60',
+            'registered_owner_name' => 'nullable|string|max:150',
+            'acquisition_date' => 'nullable|date',
+            'ownership_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'registration_valid_from' => 'nullable|date',
             'registration_valid_until' => 'nullable|date|after:today',
             'last_maintenance_date' => 'nullable|date',
@@ -77,6 +95,19 @@ class VehicleController extends Controller
             'insurance_valid_from' => 'nullable|date',
             'insurance_valid_until' => 'nullable|date|after:today',
             'insurance_policy_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'tpl_provider' => 'nullable|string|max:150',
+            'tpl_policy_number' => 'nullable|string|max:60',
+            'tpl_valid_from' => 'nullable|date',
+            'tpl_valid_until' => 'nullable|date',
+            'tpl_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'pto_permit_number' => 'nullable|string|max:80',
+            'pto_issued_date' => 'nullable|date',
+            'pto_expiry_date' => 'nullable|date',
+            'pto_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'ppa_permit_number' => 'nullable|string|max:80',
+            'ppa_issued_date' => 'nullable|date',
+            'ppa_expiry_date' => 'nullable|date',
+            'ppa_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'or_number' => ['nullable', 'string', 'regex:/^(?:\d{4}-\d{12}|\d{8,16})$/', 'max:17', 'unique:vehicles,or_number'],
             'cr_number' => ['nullable', 'string', 'regex:/^(?:\d{8,10}|\d{8,9}-\d|\d{4}-\d{2}-\d{9})$/', 'max:17', 'unique:vehicles,cr_number'],
             'registration_date' => 'nullable|date',
@@ -85,6 +116,7 @@ class VehicleController extends Controller
             'certificate_of_registration_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'emission_certificate_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'emission_date' => 'nullable|date',
+            'emission_expiry_date' => 'nullable|date',
         ], [
             'plate_number.regex' => 'The plate number must be in the format ABC-1234 (3 letters, hyphen, 4 numbers).',
             'engine_number.regex' => 'Engine number must follow truck format CODE-123456 (10–14 chars, e.g. 8M22-025168).',
@@ -102,12 +134,23 @@ class VehicleController extends Controller
             'registration_valid_until.after' => 'Registration expiration date must be strictly after today (tomorrow onward).',
         ]);
 
+        // Keep expiration_date and registration_valid_until synchronized
+        if (!empty($validated['expiration_date']) && empty($validated['registration_valid_until'])) {
+            $validated['registration_valid_until'] = $validated['expiration_date'];
+        } elseif (!empty($validated['registration_valid_until']) && empty($validated['expiration_date'])) {
+            $validated['expiration_date'] = $validated['registration_valid_until'];
+        }
+
         $fileFields = [
             'photo' => 'vehicles',
             'insurance_policy_file' => 'vehicles/documents',
             'official_receipt_file' => 'vehicles/documents',
             'certificate_of_registration_file' => 'vehicles/documents',
             'emission_certificate_file' => 'vehicles/documents',
+            'ownership_document_file' => 'vehicles/documents',
+            'tpl_document_file' => 'vehicles/permits',
+            'pto_document_file' => 'vehicles/permits',
+            'ppa_document_file' => 'vehicles/permits',
         ];
 
         foreach ($fileFields as $field => $folder) {
@@ -117,9 +160,11 @@ class VehicleController extends Controller
         }
 
         $vehicle = Vehicle::create($validated);
-        AppNotification::notify('vehicle', 'New Vehicle Registered', "Vehicle {$vehicle->brand} {$vehicle->model} ({$vehicle->plate_number}) added to fleet.", '/vehicles');
+        \App\Services\SystemRuleEvaluator::resetThrottle();
+        $displayTitle = $vehicle->vehicle_name ?: trim("{$vehicle->brand} {$vehicle->model}");
+        AppNotification::notify('vehicle', 'New Vehicle Registered', "Vehicle {$displayTitle} ({$vehicle->plate_number}) added to fleet.", '/vehicles');
 
-        return $vehicle;
+        return $vehicle->load('compliancePermits');
     }
 
     public function show(Vehicle $vehicle)
@@ -141,12 +186,24 @@ class VehicleController extends Controller
             'deliveries.driver.user',
             'deliveries.request.customer',
             'partsUsages.part',
+            'compliancePermits',
         ]);
     }
 
     public function update(Request $request, Vehicle $vehicle)
     {
-        $fieldsToUppercase = ['plate_number', 'engine_number', 'chassis_number', 'vehicle_category', 'insurance_policy_number', 'or_number', 'cr_number'];
+        $fieldsToUppercase = [
+            'plate_number',
+            'engine_number',
+            'chassis_number',
+            'vehicle_category',
+            'insurance_policy_number',
+            'tpl_policy_number',
+            'pto_permit_number',
+            'ppa_permit_number',
+            'or_number',
+            'cr_number',
+        ];
         $toMerge = [];
         foreach ($fieldsToUppercase as $f) {
             if ($request->has($f) && !is_null($request->$f)) {
@@ -162,7 +219,9 @@ class VehicleController extends Controller
 
         $validated = $request->validate([
             'plate_number' => ['sometimes', 'string', 'regex:/^[A-Z]{3}-\d{3,4}$/', 'unique:vehicles,plate_number,' . $vehicle->vehicle_id . ',vehicle_id'],
+            'vehicle_name' => 'nullable|string|max:150',
             'model' => 'sometimes|string|max:100',
+            'trim_type' => 'nullable|string|max:100',
             'brand' => 'nullable|string|max:100',
             'year_model' => 'nullable|integer|min:1901|max:' . ((int) date('Y') + 1),
             'engine_number' => ['nullable', 'string', 'min:10', 'max:14', 'regex:/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{3,6}-(?=.*\d)[A-Z0-9]{5,7}$/', 'unique:vehicles,engine_number,' . $vehicle->vehicle_id . ',vehicle_id'],
@@ -175,6 +234,10 @@ class VehicleController extends Controller
             'net_weight' => 'nullable|numeric|min:0',
             'passenger_capacity' => 'nullable|integer|min:1|max:60',
             'fuel_type' => 'sometimes|in:diesel,gasoline,electric,hybrid',
+            'ownership_type' => 'nullable|string|max:60',
+            'registered_owner_name' => 'nullable|string|max:150',
+            'acquisition_date' => 'nullable|date',
+            'ownership_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:5120',
             'status' => 'sometimes|in:available,in_use,maintenance,waiting_part_confirmation,broken,decommissioned',
             'odometer_reading' => 'nullable|numeric|min:0',
@@ -182,17 +245,31 @@ class VehicleController extends Controller
             'insurance_policy_number' => ['nullable', 'string', 'min:8', 'max:30', 'regex:/^(?=(?:.*\d){4,})[A-Z]{2,5}(?:-[A-Z0-9]{1,10}){1,6}$/', 'unique:vehicles,insurance_policy_number,' . $vehicle->vehicle_id . ',vehicle_id'],
             'insurance_coverage_type' => 'nullable|string|max:100',
             'insurance_valid_from' => 'nullable|date',
-            'insurance_valid_until' => 'nullable|date|after:today',
+            'insurance_valid_until' => 'nullable|date',
             'insurance_policy_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'tpl_provider' => 'nullable|string|max:150',
+            'tpl_policy_number' => 'nullable|string|max:60',
+            'tpl_valid_from' => 'nullable|date',
+            'tpl_valid_until' => 'nullable|date',
+            'tpl_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'pto_permit_number' => 'nullable|string|max:80',
+            'pto_issued_date' => 'nullable|date',
+            'pto_expiry_date' => 'nullable|date',
+            'pto_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
+            'ppa_permit_number' => 'nullable|string|max:80',
+            'ppa_issued_date' => 'nullable|date',
+            'ppa_expiry_date' => 'nullable|date',
+            'ppa_document_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'or_number' => ['nullable', 'string', 'regex:/^(?:\d{4}-\d{12}|\d{8,16})$/', 'max:17', 'unique:vehicles,or_number,' . $vehicle->vehicle_id . ',vehicle_id'],
             'cr_number' => ['nullable', 'string', 'regex:/^(?:\d{8,10}|\d{8,9}-\d|\d{4}-\d{2}-\d{9})$/', 'max:17', 'unique:vehicles,cr_number,' . $vehicle->vehicle_id . ',vehicle_id'],
             'registration_date' => 'nullable|date',
-            'expiration_date' => 'nullable|date|after:today',
-            'registration_valid_until' => 'nullable|date|after:today',
+            'expiration_date' => 'nullable|date',
+            'registration_valid_until' => 'nullable|date',
             'official_receipt_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'certificate_of_registration_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'emission_certificate_file' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:10240',
             'emission_date' => 'nullable|date',
+            'emission_expiry_date' => 'nullable|date',
         ], [
             'plate_number.regex' => 'The plate number must be in the format ABC-1234 (3 letters, hyphen, 4 numbers).',
             'engine_number.regex' => 'Engine number must follow truck format CODE-123456 (10–14 chars, e.g. 8M22-025168).',
@@ -205,9 +282,6 @@ class VehicleController extends Controller
             'or_number.unique' => 'This OR number is already registered to another vehicle.',
             'cr_number.regex' => 'CR number must be a valid LTO CR number (e.g. 0098260263, 29254032-3, or 1001-24-699000111).',
             'cr_number.unique' => 'This CR number is already registered to another vehicle.',
-            'insurance_valid_until.after' => 'Insurance expiry date must be strictly after today (tomorrow onward).',
-            'expiration_date.after' => 'Registration expiration date must be strictly after today (tomorrow onward).',
-            'registration_valid_until.after' => 'Registration expiration date must be strictly after today (tomorrow onward).',
         ]);
 
         $fileFields = [
@@ -216,9 +290,20 @@ class VehicleController extends Controller
             'official_receipt_file' => 'vehicles/documents',
             'certificate_of_registration_file' => 'vehicles/documents',
             'emission_certificate_file' => 'vehicles/documents',
+            'ownership_document_file' => 'vehicles/documents',
+            'tpl_document_file' => 'vehicles/permits',
+            'pto_document_file' => 'vehicles/permits',
+            'ppa_document_file' => 'vehicles/permits',
         ];
 
-        $data = $request->except(array_keys($fileFields));
+        $data = $request->except(array_merge(array_keys($fileFields), ['_method']));
+
+        // Keep expiration_date and registration_valid_until synchronized on update
+        if (array_key_exists('expiration_date', $data) && !array_key_exists('registration_valid_until', $data)) {
+            $data['registration_valid_until'] = $data['expiration_date'];
+        } elseif (array_key_exists('registration_valid_until', $data) && !array_key_exists('expiration_date', $data)) {
+            $data['expiration_date'] = $data['registration_valid_until'];
+        }
 
         if ($vehicle->status === 'waiting_part_confirmation') {
             return response()->json([
@@ -243,11 +328,13 @@ class VehicleController extends Controller
         }
 
         $vehicle->update($data);
+        \App\Services\SystemRuleEvaluator::resetThrottle();
 
         return $vehicle->fresh()->load([
             'maintenances.part',
             'maintenances.partsUsages.part',
             'deliveries.driver.user',
+            'compliancePermits',
         ]);
     }
 
@@ -259,6 +346,10 @@ class VehicleController extends Controller
             'official_receipt_file',
             'certificate_of_registration_file',
             'emission_certificate_file',
+            'ownership_document_file',
+            'tpl_document_file',
+            'pto_document_file',
+            'ppa_document_file',
         ];
 
         foreach ($fileFields as $field) {

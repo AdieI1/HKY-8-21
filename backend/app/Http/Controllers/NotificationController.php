@@ -204,6 +204,7 @@ class NotificationController extends Controller
             'fuel_alert', 'fuel' => 'fas fa-gas-pump',
             'inventory_alert', 'parts' => 'fas fa-boxes',
             'incident' => 'fas fa-exclamation-triangle',
+            'compliance' => 'fas fa-calendar-times',
             'bug_report' => 'fas fa-bug',
             default => 'fas fa-bell',
         };
@@ -220,6 +221,7 @@ class NotificationController extends Controller
             'fuel_alert', 'fuel' => '#f97316',
             'inventory_alert', 'parts' => '#f59e0b',
             'incident' => '#ef4444',
+            'compliance' => '#d97706',
             'bug_report' => '#d1000c',
             default => '#3b82f6',
         };

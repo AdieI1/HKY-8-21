@@ -188,10 +188,11 @@ export default function CargoChecklistModal({
         return;
       }
 
+      // IMPORTANT: quality: 1 uses RawImageExporter on Android (zero Bitmap decode in Java RAM -> no OOM crash on checkmark!)
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
         allowsEditing: false,
-        quality: 0.35,
+        quality: 1,
         exif: false,
         base64: false,
       });

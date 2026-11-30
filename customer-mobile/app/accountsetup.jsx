@@ -84,9 +84,10 @@ export default function AccountSetup() {
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
+        allowsEditing: false,
+        quality: 1,
+        exif: false,
+        base64: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {

@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\IncidentReport;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class DangerZoneController extends Controller
 {
@@ -412,29 +415,230 @@ class DangerZoneController extends Controller
     }
 
     /**
-     * Return all active danger zones combined with geocoded incident reports across Mindanao
+     * Auto-fetch live Mindanao road construction & road hazard zones from
+     * the free, public OpenStreetMap Overpass API (cached for 6 hours with stale fallback).
      */
-    public function index()
+    private function fetchLiveOsmRoadConstructions(bool $forceRefresh = false): array
+    {
+        $cacheKey = 'osm_mindanao_road_constructions_v1';
+        $backupKey = 'osm_mindanao_road_constructions_backup_v1';
+
+        if (!$forceRefresh) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
+        // Query active road construction ways & mapped road hazard nodes across Mindanao
+        // Output each set with its own limit so hazard nodes never crowd out construction ways
+        $overpassQuery = <<<'OVERPASS'
+[out:json][timeout:15];
+way["highway"="construction"](5.5,121.8,10.0,126.7);
+out center 50;
+node["hazard"](5.5,121.8,10.0,126.7);
+out 30;
+OVERPASS;
+
+        $endpoints = [
+            'https://overpass-api.de/api/interpreter',
+            'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+            'https://overpass.kumi.systems/api/interpreter',
+        ];
+
+        $elements = null;
+        foreach ($endpoints as $endpoint) {
+            try {
+                $response = Http::timeout(15)
+                    ->connectTimeout(6)
+                    ->withHeaders([
+                        'User-Agent' => 'HJY-Trucking-Fleet-System/1.0',
+                        'Accept' => 'application/json',
+                    ])
+                    ->asForm()
+                    ->post($endpoint, ['data' => $overpassQuery]);
+
+                if ($response->successful()) {
+                    $json = $response->json();
+                    if (isset($json['elements']) && is_array($json['elements'])) {
+                        $elements = $json['elements'];
+                        break;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Overpass API fetch failed ({$endpoint}): " . $e->getMessage());
+            }
+        }
+
+        if ($elements === null) {
+            // Serve stale backup if available, and cache empty/backup briefly so requests remain fast
+            $backup = Cache::get($backupKey, []);
+            Cache::put($cacheKey, $backup, now()->addMinutes(20));
+            return $backup;
+        }
+
+        $syncedAt = now()->toIso8601String();
+        $zones = [];
+
+        // Prioritize road construction ways first (Overpass returns nodes before ways)
+        usort($elements, function ($a, $b) {
+            $aIsConst = (($a['tags']['highway'] ?? '') === 'construction' || isset($a['tags']['construction'])) ? 0 : 1;
+            $bIsConst = (($b['tags']['highway'] ?? '') === 'construction' || isset($b['tags']['construction'])) ? 0 : 1;
+            return $aIsConst <=> $bIsConst;
+        });
+
+        $constructionCount = 0;
+        $hazardCount = 0;
+
+        foreach ($elements as $el) {
+            $lat = isset($el['center']['lat']) ? (float) $el['center']['lat'] : (isset($el['lat']) ? (float) $el['lat'] : null);
+            $lng = isset($el['center']['lon']) ? (float) $el['center']['lon'] : (isset($el['lon']) ? (float) $el['lon'] : null);
+
+            if (!$lat || !$lng) {
+                continue;
+            }
+
+            // Spatial deduplication: skip clusters within ~600m of an already added OSM point
+            $tooClose = false;
+            foreach ($zones as $existing) {
+                $dLat = abs($existing['lat'] - $lat);
+                $dLng = abs($existing['lng'] - $lng);
+                if ($dLat < 0.0055 && $dLng < 0.0055) {
+                    $tooClose = true;
+                    break;
+                }
+            }
+            if ($tooClose) {
+                continue;
+            }
+
+            $tags = is_array($el['tags'] ?? null) ? $el['tags'] : [];
+            $isConstruction = ($tags['highway'] ?? '') === 'construction' || isset($tags['construction']);
+            $roadName = $tags['name'] ?? $tags['ref'] ?? $tags['description'] ?? null;
+            $hazardTag = $tags['hazard'] ?? null;
+
+            $region = $this->inferMindanaoRegion($lat, $lng);
+
+            if ($isConstruction) {
+                if ($constructionCount >= 25) {
+                    continue;
+                }
+                $constructionCount++;
+                $roadType = ucfirst(str_replace('_', ' ', (string) ($tags['construction'] ?? 'highway')));
+                $opening = !empty($tags['opening_date']) ? " Expected completion: {$tags['opening_date']}." : '';
+                $note = !empty($tags['note']) ? " {$tags['note']}" : '';
+                $name = $roadName ? "Road Construction: {$roadName}" : "Active {$roadType} Construction";
+
+                $zones[] = [
+                    'id' => 'osm-construction-' . ($el['type'] ?? 'way') . '-' . ($el['id'] ?? count($zones)),
+                    'name' => $name,
+                    'region' => $region,
+                    'category' => 'road_construction',
+                    'severity' => in_array(strtolower((string) ($tags['construction'] ?? '')), ['trunk', 'primary', 'motorway'], true) ? 'high' : 'moderate',
+                    'lat' => round($lat, 6),
+                    'lng' => round($lng, 6),
+                    'radius' => 550,
+                    'description' => "Live OpenStreetMap road construction segment ({$roadType}).{$opening}{$note}",
+                    'advisory' => 'Active road construction zone (auto-synced via OpenStreetMap). Reduce speed below 30 km/h, watch for lane closures, heavy equipment, and flagmen.',
+                    'source' => 'OpenStreetMap (Live Auto-Update)',
+                    'synced_at' => $syncedAt,
+                ];
+            } else {
+                if ($hazardCount >= 15) {
+                    continue;
+                }
+                $hazardCount++;
+                $hazardLabel = ucwords(str_replace('_', ' ', (string) ($hazardTag ?: 'Road Hazard')));
+                $category = 'accident_prone';
+                if (str_contains(strtolower((string) $hazardTag), 'flood') || str_contains(strtolower((string) $hazardTag), 'water')) {
+                    $category = 'flood';
+                } elseif (str_contains(strtolower((string) $hazardTag), 'rock') || str_contains(strtolower((string) $hazardTag), 'landslide')) {
+                    $category = 'landslide';
+                } elseif (str_contains(strtolower((string) $hazardTag), 'steep') || str_contains(strtolower((string) $hazardTag), 'slope')) {
+                    $category = 'steep_grade';
+                } elseif (str_contains(strtolower((string) $hazardTag), 'construction') || str_contains(strtolower((string) $hazardTag), 'roadwork')) {
+                    $category = 'road_construction';
+                }
+
+                $zones[] = [
+                    'id' => 'osm-hazard-' . ($el['type'] ?? 'node') . '-' . ($el['id'] ?? count($zones)),
+                    'name' => $roadName ? "{$hazardLabel}: {$roadName}" : "OSM Road Hazard: {$hazardLabel}",
+                    'region' => $region,
+                    'category' => $category,
+                    'severity' => 'high',
+                    'lat' => round($lat, 6),
+                    'lng' => round($lng, 6),
+                    'radius' => 500,
+                    'description' => $tags['description'] ?? "Community-verified road hazard ({$hazardLabel}) from OpenStreetMap.",
+                    'advisory' => "Caution: {$hazardLabel} reported on OpenStreetMap. Reduce speed and stay alert.",
+                    'source' => 'OpenStreetMap (Live Auto-Update)',
+                    'synced_at' => $syncedAt,
+                ];
+            }
+
+            if (count($zones) >= 40) {
+                break;
+            }
+        }
+
+        // Cache live OSM hazards for 6 hours, plus keep a 7-day backup for offline resilience
+        Cache::put($cacheKey, $zones, now()->addHours(6));
+        if (!empty($zones)) {
+            Cache::put($backupKey, $zones, now()->addDays(7));
+        }
+
+        return $zones;
+    }
+
+    private function inferMindanaoRegion(float $lat, float $lng): string
+    {
+        if ($lng < 123.7) {
+            return 'Zamboanga Peninsula';
+        }
+        if ($lat >= 8.1 && $lng >= 125.3) {
+            return 'Caraga';
+        }
+        if ($lat >= 7.8 && $lng >= 123.7 && $lng < 125.3) {
+            return 'Northern Mindanao';
+        }
+        if ($lat < 7.8 && $lng >= 125.15) {
+            return 'Davao Region';
+        }
+        if ($lat < 7.1) {
+            return 'Soccsksargen';
+        }
+        return 'Mindanao Corridor';
+    }
+
+    /**
+     * Return all active danger zones combined with live OSM road constructions and geocoded incident reports across Mindanao
+     */
+    public function index(Request $request)
     {
         $zones = $this->getPredefinedDangerZones();
 
-        // Dynamically pull incidents with coordinates
+        // 1. Merge auto-updated OpenStreetMap road constructions & road hazards
+        $forceRefresh = $request->boolean('refresh');
+        $osmZones = $this->fetchLiveOsmRoadConstructions($forceRefresh);
+        if (!empty($osmZones)) {
+            $zones = array_merge($zones, $osmZones);
+        }
+
+        // 2. Dynamically pull incidents with coordinates
         try {
             $incidents = IncidentReport::with(['delivery.request'])
-                ->whereIn('incident_type', ['accident', 'damage', 'delay'])
+                ->whereIn('incident_type', ['accident', 'damage', 'delay', 'road_issue'])
                 ->get();
 
             foreach ($incidents as $inc) {
                 $req = $inc->delivery?->request;
-                if (! $req) continue;
-
-                $lat = $req->dropoff_lat ? (float) $req->dropoff_lat : ($req->pickup_lat ? (float) $req->pickup_lat : null);
-                $lng = $req->dropoff_lng ? (float) $req->dropoff_lng : ($req->pickup_lng ? (float) $req->pickup_lng : null);
+                $lat = $inc->latitude ? (float) $inc->latitude : ($req?->dropoff_lat ? (float) $req->dropoff_lat : ($req?->pickup_lat ? (float) $req->pickup_lat : null));
+                $lng = $inc->longitude ? (float) $inc->longitude : ($req?->dropoff_lng ? (float) $req->dropoff_lng : ($req?->pickup_lng ? (float) $req->pickup_lng : null));
 
                 if ($lat && $lng) {
                     $zones[] = [
                         'id' => 'incident-' . $inc->incident_id,
-                        'name' => 'Past ' . ucfirst($inc->incident_type) . ' Incident',
+                        'name' => 'Past ' . ucwords(str_replace('_', ' ', (string) $inc->incident_type)) . ' Incident',
                         'region' => 'Incident Location',
                         'category' => 'reported_incident',
                         'severity' => $inc->severity === 'high' ? 'critical' : 'high',
@@ -448,7 +652,7 @@ class DangerZoneController extends Controller
                 }
             }
         } catch (\Throwable $e) {
-            \Log::warning("Failed loading dynamic incident danger zones: " . $e->getMessage());
+            Log::warning("Failed loading dynamic incident danger zones: " . $e->getMessage());
         }
 
         return response()->json($zones);

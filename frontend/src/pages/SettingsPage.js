@@ -42,9 +42,34 @@ export default function SettingsPage() {
     idle_duration: { enabled: true, severity: 'medium' },
     overdue_reminder: { enabled: true, severity: 'high' },
     critical_alert: { enabled: true, severity: 'high' },
+    document_expiry: { enabled: true, severity: 'high' },
+    decommission_alert: { enabled: true, severity: 'high' },
   });
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingRules, setSavingRules] = useState(false);
+
+  // Rank #1 Driver Reward Configuration State
+  const defaultEndOfMonth = useMemo(() => {
+    const d = new Date();
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`;
+  }, []);
+  const [driverReward, setDriverReward] = useState({
+    reward_type: 'cash', // 'cash' | 'sack_of_rice' | 'both'
+    cash_amount: 1000,
+    rice_sacks: 1,
+    rice_label: 'Sack of Rice (50kg)',
+    valid_until: defaultEndOfMonth,
+  });
+  const [savingReward, setSavingReward] = useState(false);
+
+  // Vehicle Decommission Thresholds State
+  const [decommissionConfig, setDecommissionConfig] = useState({
+    max_maintenance_spend: 50000,
+    max_maintenance_count: 5,
+    max_breakdown_count: 3,
+  });
+  const [savingDecommission, setSavingDecommission] = useState(false);
 
   // Costing Preview Sample State
   const [previewDistance, setPreviewDistance] = useState(10);
@@ -156,6 +181,12 @@ export default function SettingsPage() {
         setWeightRate(res.data.weight_rate ?? 1);
         if (res.data.system_config) {
           setSystemConfig((prev) => ({ ...prev, ...res.data.system_config }));
+          if (res.data.system_config.driver_reward) {
+            setDriverReward((prev) => ({ ...prev, ...res.data.system_config.driver_reward }));
+          }
+          if (res.data.system_config.vehicle_decommission) {
+            setDecommissionConfig((prev) => ({ ...prev, ...res.data.system_config.vehicle_decommission }));
+          }
         }
         if (res.data.notification_rules) {
           setNotificationRules((prev) => ({ ...prev, ...res.data.notification_rules }));
@@ -263,8 +294,16 @@ export default function SettingsPage() {
     setErrorMsg('');
     setSuccessMsg('');
     try {
+      const thresholdKeys = [
+        'idle_duration_threshold',
+        'gps_disconnect_alert',
+        'overdue_request_threshold',
+        'archived_retention_duration',
+        'critical_alert',
+      ];
       const normalized = {};
-      Object.entries(systemConfig).forEach(([key, cfg]) => {
+      thresholdKeys.forEach((key) => {
+        const cfg = systemConfig[key] || {};
         normalized[key] = {
           ...cfg,
           value: Math.max(0, Number(cfg?.value) || 0),
@@ -282,6 +321,66 @@ export default function SettingsPage() {
       setErrorMsg(err.response?.data?.message || 'Failed to save system configuration.');
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSaveDriverReward = async () => {
+    setSavingReward(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const payload = {
+        reward_type: driverReward.reward_type || 'cash',
+        cash_amount: Math.max(0, Number(driverReward.cash_amount) || 0),
+        rice_sacks: Math.max(1, parseInt(driverReward.rice_sacks, 10) || 1),
+        rice_label: (driverReward.rice_label || 'Sack of Rice (50kg)').trim(),
+        valid_until: driverReward.valid_until || defaultEndOfMonth,
+      };
+      const res = await api.put('/system-settings', {
+        system_config: { driver_reward: payload },
+      });
+      if (res.data?.system_config?.driver_reward) {
+        setDriverReward((prev) => ({ ...prev, ...res.data.system_config.driver_reward }));
+      }
+      if (res.data) {
+        setLastUpdatedOn(res.data.updated_at || new Date().toISOString());
+        setLastUpdatedBy(res.data.updated_by_user || authUser);
+      }
+      setSuccessMsg('Rank #1 Driver Reward settings updated successfully!');
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Failed to save Rank #1 Driver Reward settings.');
+    } finally {
+      setSavingReward(false);
+    }
+  };
+
+  const handleSaveDecommissionConfig = async () => {
+    setSavingDecommission(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const payload = {
+        max_maintenance_spend: Math.max(1000, Number(decommissionConfig.max_maintenance_spend) || 50000),
+        max_maintenance_count: Math.max(1, parseInt(decommissionConfig.max_maintenance_count, 10) || 5),
+        max_breakdown_count: Math.max(1, parseInt(decommissionConfig.max_breakdown_count, 10) || 3),
+      };
+      const res = await api.put('/system-settings', {
+        system_config: { vehicle_decommission: payload },
+      });
+      if (res.data?.system_config?.vehicle_decommission) {
+        setDecommissionConfig((prev) => ({ ...prev, ...res.data.system_config.vehicle_decommission }));
+      }
+      if (res.data) {
+        setLastUpdatedOn(res.data.updated_at || new Date().toISOString());
+        setLastUpdatedBy(res.data.updated_by_user || authUser);
+      }
+      setSuccessMsg('Vehicle decommission recommendation thresholds saved!');
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Failed to save decommission thresholds.');
+    } finally {
+      setSavingDecommission(false);
     }
   };
 
@@ -728,6 +827,165 @@ export default function SettingsPage() {
               </div>
             </div>
 
+            {/* Middle Row: Rank #1 Driver Reward Configuration Card */}
+            <div className="settings-card">
+              <div className="settings-card-header" style={{ marginBottom: 16 }}>
+                <i className="fas fa-trophy settings-header-icon orange" style={{ color: '#D97706' }}></i>
+                <div>
+                  <h2 className="settings-card-title">Rank #1 Top Driver Reward Configuration</h2>
+                  <p className="settings-card-subtitle">
+                    Choose the incentive awarded to the #1 Top Performing Driver (Cash, Sack of Rice, or Both) and set the reward validity duration.
+                  </p>
+                </div>
+              </div>
+
+              {/* Reward Type Selector */}
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                  Reward Type
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+                  {[
+                    { key: 'cash', label: 'Cash Reward', icon: 'fas fa-money-bill-wave', sub: 'Monetary performance bonus' },
+                    { key: 'sack_of_rice', label: 'Sack of Rice', icon: 'fas fa-box-open', sub: 'Rice sack incentive (50kg)' },
+                    { key: 'both', label: 'Both (Cash + Rice)', icon: 'fas fa-gift', sub: 'Cash bonus + sack of rice' },
+                  ].map((opt) => {
+                    const active = driverReward.reward_type === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setDriverReward((prev) => ({ ...prev, reward_type: opt.key }))}
+                        disabled={loading || savingReward}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 10,
+                          border: active ? '2px solid #b91c1c' : '1.5px solid #e2e8f0',
+                          background: active ? '#fef2f2' : '#f8fafc',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 8,
+                            background: active ? '#b91c1c' : '#e2e8f0',
+                            color: active ? '#ffffff' : '#475569',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <i className={opt.icon}></i>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: active ? '#991b1b' : '#0f172a' }}>{opt.label}</div>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>{opt.sub}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Reward Details & Validity Duration */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 16 }}>
+                {(driverReward.reward_type === 'cash' || driverReward.reward_type === 'both') && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                      Cash Bonus Amount (₱)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={driverReward.cash_amount}
+                      disabled={loading || savingReward}
+                      onChange={(e) => setDriverReward((prev) => ({ ...prev, cash_amount: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, boxSizing: 'border-box' }}
+                    />
+                  </div>
+                )}
+
+                {(driverReward.reward_type === 'sack_of_rice' || driverReward.reward_type === 'both') && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                      Number of Rice Sacks (50kg each)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      step="1"
+                      value={driverReward.rice_sacks}
+                      disabled={loading || savingReward}
+                      onChange={(e) => setDriverReward((prev) => ({ ...prev, rice_sacks: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, boxSizing: 'border-box' }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                    Reward Duration (Valid Until)
+                  </label>
+                  <input
+                    type="date"
+                    value={driverReward.valid_until || ''}
+                    disabled={loading || savingReward}
+                    onChange={(e) => setDriverReward((prev) => ({ ...prev, valid_until: e.target.value }))}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 13.5, fontWeight: 600, boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              {/* Live Preview + Save Row */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 12px',
+                    borderRadius: 8,
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    color: '#047857',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                  }}
+                >
+                  <i className="fas fa-gift"></i>
+                  <span>
+                    Preview:{' '}
+                    {driverReward.reward_type === 'sack_of_rice'
+                      ? `${Math.max(1, parseInt(driverReward.rice_sacks, 10) || 1)} ${parseInt(driverReward.rice_sacks, 10) > 1 ? 'Sacks' : 'Sack'} of Rice (50kg)`
+                      : driverReward.reward_type === 'both'
+                        ? `₱${Number(driverReward.cash_amount || 0).toLocaleString('en-PH')} Cash + ${Math.max(1, parseInt(driverReward.rice_sacks, 10) || 1)} ${parseInt(driverReward.rice_sacks, 10) > 1 ? 'Sacks' : 'Sack'} of Rice (50kg)`
+                        : `₱${Number(driverReward.cash_amount || 0).toLocaleString('en-PH')} Cash Reward`}
+                    {driverReward.valid_until ? ` • Valid until ${new Date(`${driverReward.valid_until}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-save-settings"
+                  onClick={handleSaveDriverReward}
+                  disabled={loading || savingReward}
+                >
+                  <i className={`fas ${savingReward ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
+                  <span>{savingReward ? 'Saving...' : 'Save Reward Settings'}</span>
+                </button>
+              </div>
+            </div>
+
             {/* Bottom Row: System Overview Card */}
             <div className="settings-card">
               <div className="settings-card-header" style={{ marginBottom: 16 }}>
@@ -923,6 +1181,8 @@ export default function SettingsPage() {
                     { key: 'idle_duration', title: 'Idle Duration', desc: 'Notifies when a driver has been idle for an extended period.' },
                     { key: 'overdue_reminder', title: 'Overdue Reminder', desc: 'Occurs when a request is not completed by its due date.' },
                     { key: 'critical_alert', title: 'Critical Alert', desc: 'Occurs when the GPS connectivity is lost for longer than the normal duration.' },
+                    { key: 'document_expiry', title: 'License, Insurance & Registration Expiry', desc: 'Prompts Admin & Staff 1 month before expiry and reminds again 1 week before expiry.' },
+                    { key: 'decommission_alert', title: 'Vehicle Decommission Prompt', desc: 'Flags trucks with high maintenance spend or repeated breakdowns for decommissioning.' },
                   ].map((rule) => {
                     const state = notificationRules[rule.key] || { enabled: true, severity: 'high' };
                     const sev = String(state.severity || 'high').toLowerCase();
@@ -984,6 +1244,74 @@ export default function SettingsPage() {
                     <span>{savingRules ? 'Saving...' : 'Save Changes'}</span>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            {/* Vehicle Decommission Recommendation Thresholds Card */}
+            <div className="settings-card">
+              <div className="settings-card-header" style={{ marginBottom: 14 }}>
+                <i className="fas fa-truck-monster settings-header-icon red"></i>
+                <div>
+                  <h2 className="settings-card-title">Vehicle Decommission Recommendation Thresholds</h2>
+                  <p className="settings-card-subtitle">
+                    Automatically prompt Admin &amp; Staff to decommission a truck when cumulative maintenance spend or repeated breakdowns exceed these limits.
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 14 }}>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                    High Maintenance Spend Threshold (₱)
+                  </label>
+                  <input
+                    type="number"
+                    min="1000"
+                    step="5000"
+                    value={decommissionConfig.max_maintenance_spend}
+                    disabled={loading || savingDecommission}
+                    onChange={(e) => setDecommissionConfig((prev) => ({ ...prev, max_maintenance_spend: e.target.value }))}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                    Max Maintenance History Count
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={decommissionConfig.max_maintenance_count}
+                    disabled={loading || savingDecommission}
+                    onChange={(e) => setDecommissionConfig((prev) => ({ ...prev, max_maintenance_count: e.target.value }))}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                    Max Breakdown / Mechanical Incidents
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={decommissionConfig.max_breakdown_count}
+                    disabled={loading || savingDecommission}
+                    onChange={(e) => setDecommissionConfig((prev) => ({ ...prev, max_breakdown_count: e.target.value }))}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+              <div className="pricing-actions-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-save-settings"
+                  onClick={handleSaveDecommissionConfig}
+                  disabled={loading || savingDecommission}
+                >
+                  <i className={`fas ${savingDecommission ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
+                  <span>{savingDecommission ? 'Saving...' : 'Save Decommission Thresholds'}</span>
+                </button>
               </div>
             </div>
 

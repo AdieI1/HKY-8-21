@@ -44,6 +44,14 @@ export const HAZARD_CATEGORIES = {
     badgeClass: 'hazard-badge-traffic',
     badgeText: 'HEAVY CONGESTION',
   },
+  road_construction: {
+    label: 'Road Construction (Live OSM)',
+    color: '#ea580c',
+    fillColor: '#f97316',
+    icon: 'fa-hard-hat',
+    badgeClass: 'hazard-badge-construction',
+    badgeText: 'ROAD CONSTRUCTION',
+  },
   reported_incident: {
     label: 'Reported Incident Spot',
     color: '#991b1b',
@@ -761,7 +769,7 @@ export function createDangerZonePopupHtml(zone, isOnRoute = false) {
         <strong style="color: #be123c;">Advisory:</strong> ${tipText}
       </div>
       <div style="font-size: 9.5px; color: #94a3b8; display: flex; justify-content: space-between; align-items: center;">
-        <span>${zone.region || 'Mindanao'}</span>
+        <span>${zone.region || 'Mindanao'}${zone.source ? ` • ${zone.source}` : ''}</span>
         <span>Radius: ${zone.radius || 750}m</span>
       </div>
     </div>

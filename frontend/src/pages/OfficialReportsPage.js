@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Sidebar from '../components/Sidebar';
 import NotificationBell from '../components/NotificationBell';
 import ExportMenu from '../components/ExportMenu';
+import { exportTabularPdf } from '../utils/reportExport';
 import api from '../api/api-client';
 import './OfficialReportsPage.css';
 
@@ -180,11 +181,10 @@ export default function OfficialReportsPage() {
   }, []);
 
   const handlePrint = () => {
-    setIsPrinting(true);
-    setTimeout(() => {
-      window.print();
-      setIsPrinting(false);
-    }, 150);
+    const spec = buildExportSpec();
+    if (spec) {
+      exportTabularPdf({ ...spec, generatedBy: adminName, includeSignoff: true });
+    }
   };
 
   const [deliveries, setDeliveries] = useState([]);
@@ -232,7 +232,7 @@ export default function OfficialReportsPage() {
         api.get('/deliveries', cfg).catch(() => ({ data: [] })),
         api.get('/drivers', cfg).catch(() => ({ data: [] })),
         api.get('/vehicles', cfg).catch(() => ({ data: [] })),
-        api.get('/vehicle-maintenances', cfg).catch(() => ({ data: [] })),
+        api.get('/vehicle-maintenance', cfg).catch(() => ({ data: [] })),
         api.get('/incident-reports', cfg).catch(() => ({ data: [] })),
         api.get('/reviews', cfg).catch(() => ({ data: [] })),
         api.get('/fuel-inventory', cfg).catch(() => ({ data: [] })),
@@ -383,12 +383,22 @@ export default function OfficialReportsPage() {
       return {
         vehicleId: veh.vehicle_id,
         plate: veh.plate_number || '—',
-        model: [veh.brand, veh.model].filter(Boolean).join(' ') || veh.vehicle_type || veh.type || 'Truck',
+        vehicleName: veh.vehicle_name || [veh.brand, veh.model].filter(Boolean).join(' ') || veh.vehicle_type || 'Truck',
+        model: [veh.brand, veh.model, veh.trim_type].filter(Boolean).join(' ') || veh.vehicle_type || veh.type || 'Truck',
+        category: veh.vehicle_category || '—',
+        ownership: veh.ownership_type || 'Company-Owned',
+        ltoExpiry: formatDate(veh.registration_valid_until || veh.expiration_date),
+        insuranceExpiry: formatDate(veh.insurance_valid_until || veh.tpl_valid_until),
+        ptoExpiry: formatDate(veh.pto_expiry_date),
+        ppaExpiry: formatDate(veh.ppa_expiry_date),
+        complianceAlerts: Array.isArray(veh.compliance_alerts) ? veh.compliance_alerts.length : 0,
+        decommissionFlag: veh.maintenance_health?.recommend_decommission ? 'RECOMMENDED' : 'OK',
         status: veh.status || 'available',
         odometer: veh.odometer_reading != null ? `${Number(veh.odometer_reading).toLocaleString()} km` : '—',
         trips: vehDeliveries.length,
         distance: `${distance.toFixed(1)} km`,
         maintCount: vehMaint.length,
+        totalMaintSpend: Number(veh.maintenance_health?.total_maintenance_spend || 0),
       };
     });
   }, [vehicles, periodDeliveries, periodMaintenances]);
@@ -653,6 +663,31 @@ export default function OfficialReportsPage() {
               '',
               periodMaintenances.length,
             ],
+          },
+          {
+            title: 'Vehicle Compliance, Ownership & Permits Audit',
+            columns: [
+              { header: 'Plate #', align: 'center', bold: true, minWidth: 13 },
+              { header: 'Vehicle Name', align: 'left', minWidth: 20 },
+              { header: 'Category', align: 'center', minWidth: 10 },
+              { header: 'Ownership', align: 'left', minWidth: 16 },
+              { header: 'LTO Renewal', align: 'center', minWidth: 14 },
+              { header: 'Insurance (TPL)', align: 'center', minWidth: 14 },
+              { header: 'PTO Expiry', align: 'center', minWidth: 14 },
+              { header: 'PPA Expiry', align: 'center', minWidth: 14 },
+              { header: 'Decomm. Status', align: 'center', minWidth: 14 },
+            ],
+            rows: vehicleReportRows.map((r) => [
+              r.plate,
+              r.vehicleName,
+              r.category,
+              r.ownership,
+              r.ltoExpiry,
+              r.insuranceExpiry,
+              r.ptoExpiry,
+              r.ppaExpiry,
+              r.decommissionFlag,
+            ]),
           },
           {
             title: 'Vehicle Maintenance Ledger',

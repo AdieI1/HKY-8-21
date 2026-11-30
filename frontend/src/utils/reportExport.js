@@ -440,3 +440,443 @@ export function exportStructuredCsv(spec) {
   const safeName = filename.endsWith('.csv') ? filename : `${filename}.csv`;
   triggerDownload(blob, safeName);
 }
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Exports a formal, strictly tabular PDF report (via an isolated print iframe)
+ * instead of printing the on-screen dashboard UI. Guarantees clean grid borders,
+ * repeating table headers across pages, tabular summary metrics, and sign-off block.
+ */
+export function exportTabularPdf(spec) {
+  const {
+    filename = 'HJY-Report',
+    title = 'Official Report',
+    subtitle = '',
+    docRef = '',
+    generatedBy = getCurrentUserName() || 'System Administrator',
+    summary = [],
+    tables = [],
+    includeSignoff = true,
+  } = spec || {};
+
+  const maxCols = Math.max(
+    4,
+    ...tables.map((t) => (Array.isArray(t.columns) ? t.columns.length : 0))
+  );
+  const orientation = maxCols >= 6 ? 'landscape' : 'portrait';
+  const generatedDate = new Date().toLocaleDateString('en-PH', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+  });
+  const generatedTime = new Date().toLocaleTimeString('en-PH', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  // Render Executive Summary strictly as a clean 4-column key-value table (2 metric pairs per row)
+  let summaryTableHtml = '';
+  if (Array.isArray(summary) && summary.length > 0) {
+    const pairs = [];
+    for (let i = 0; i < summary.length; i += 2) {
+      pairs.push([summary[i], summary[i + 1] || null]);
+    }
+    const rowsHtml = pairs
+      .map(([left, right]) => {
+        const leftVal = formatPlainValue(left.value, left.format) || '—';
+        const rightLabel = right ? escapeHtml(right.label) : '';
+        const rightVal = right ? escapeHtml(formatPlainValue(right.value, right.format) || '—') : '';
+        return `
+          <tr>
+            <td class="kv-label">${escapeHtml(left.label)}</td>
+            <td class="kv-val">${escapeHtml(leftVal)}</td>
+            <td class="kv-label">${rightLabel}</td>
+            <td class="kv-val">${rightVal}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    summaryTableHtml = `
+      <div class="section-heading">Summary Metrics</div>
+      <table class="data-table summary-table">
+        <thead>
+          <tr>
+            <th style="width:28%">Metric</th>
+            <th style="width:22%; text-align:right;">Value</th>
+            <th style="width:28%">Metric</th>
+            <th style="width:22%; text-align:right;">Value</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+  }
+
+  // Render every table cleanly in formal tabular format
+  const tablesHtml = (Array.isArray(tables) ? tables : [])
+    .map((table) => {
+      const columns = Array.isArray(table.columns) ? table.columns : [];
+      const rows = Array.isArray(table.rows) ? table.rows : [];
+      if (columns.length === 0) return '';
+
+      const headCells = columns
+        .map((col) => {
+          const isNumeric = ['currency', 'integer', 'decimal', 'percent'].includes(col.format);
+          const align = col.align || (isNumeric ? 'right' : 'left');
+          return `<th style="text-align:${align};">${escapeHtml(col.header)}</th>`;
+        })
+        .join('');
+
+      const bodyRows =
+        rows.length === 0
+          ? `<tr><td colspan="${columns.length}" class="empty-cell">No records available for this selection.</td></tr>`
+          : rows
+              .map((rowData, rIdx) => {
+                const cells = columns
+                  .map((col, i) => {
+                    const isNumeric = ['currency', 'integer', 'decimal', 'percent'].includes(col.format);
+                    const align = col.align || (isNumeric ? 'right' : 'left');
+                    const formatted = formatPlainValue(rowData[i], col.format);
+                    const display = formatted === '' ? '—' : formatted;
+                    const weight = col.bold ? 'font-weight:700;' : '';
+                    return `<td style="text-align:${align};${weight}">${escapeHtml(display)}</td>`;
+                  })
+                  .join('');
+                return `<tr class="${rIdx % 2 === 1 ? 'alt-row' : ''}">${cells}</tr>`;
+              })
+              .join('');
+
+      let totalsHtml = '';
+      if (Array.isArray(table.totalsRow) && table.totalsRow.length > 0) {
+        const totalCells = columns
+          .map((col, i) => {
+            const isNumeric = ['currency', 'integer', 'decimal', 'percent'].includes(col.format);
+            const align = col.align || (isNumeric ? 'right' : 'left');
+            const raw = table.totalsRow[i];
+            const formatted = raw === '' || raw === null || raw === undefined
+              ? ''
+              : formatPlainValue(raw, isNumeric && Number.isFinite(Number(raw)) ? col.format : undefined);
+            return `<td style="text-align:${align};">${escapeHtml(formatted)}</td>`;
+          })
+          .join('');
+        totalsHtml = `<tfoot><tr class="totals-row">${totalCells}</tr></tfoot>`;
+      }
+
+      const sectionTitle = table.title
+        ? `<div class="section-heading">${escapeHtml(table.title)} (${rows.length} ${rows.length === 1 ? 'record' : 'records'})</div>`
+        : '';
+
+      return `
+        ${sectionTitle}
+        <table class="data-table">
+          <thead><tr>${headCells}</tr></thead>
+          <tbody>${bodyRows}</tbody>
+          ${totalsHtml}
+        </table>
+      `;
+    })
+    .join('');
+
+  const signoffHtml = includeSignoff
+    ? `
+      <table class="signoff-table">
+        <tr>
+          <td>
+            <div class="sig-label">Prepared &amp; Verified By:</div>
+            <div class="sig-line"></div>
+            <div class="sig-name">${escapeHtml(generatedBy)}</div>
+            <div class="sig-role">System Administrator — HJY Trucking Services</div>
+            <div class="sig-date">Date: ${escapeHtml(generatedDate)}</div>
+          </td>
+          <td>
+            <div class="sig-label">Approved &amp; Noted By:</div>
+            <div class="sig-line"></div>
+            <div class="sig-name">Operations Director</div>
+            <div class="sig-role">HJY Trucking &amp; Logistics Services — Mindanao Region</div>
+            <div class="sig-date">Signature &amp; Official Company Stamp</div>
+          </td>
+        </tr>
+      </table>
+    `
+    : '';
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(filename)}</title>
+  <style>
+    @page {
+      size: A4 ${orientation};
+      margin: 12mm 11mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      margin: 0;
+      padding: 0;
+      font-size: 10.5px;
+      line-height: 1.4;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .letterhead {
+      border-bottom: 2.5px solid #991b1b;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+    }
+    .company-name {
+      font-size: 16px;
+      font-weight: 800;
+      color: #991b1b;
+      letter-spacing: 0.4px;
+      margin: 0;
+    }
+    .report-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e293b;
+      margin: 2px 0 0;
+    }
+    .company-loc {
+      font-size: 9.5px;
+      color: #475569;
+      margin-top: 2px;
+    }
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12px;
+      font-size: 9.5px;
+    }
+    .meta-table td {
+      border: 1px solid #cbd5e1;
+      padding: 4px 8px;
+      background: #f8fafc;
+    }
+    .meta-table td.meta-k {
+      font-weight: 700;
+      color: #334155;
+      width: 14%;
+      background: #f1f5f9;
+    }
+    .meta-table td.meta-v {
+      color: #0f172a;
+      width: 36%;
+    }
+    .section-heading {
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #0f172a;
+      border-left: 3px solid #991b1b;
+      padding-left: 7px;
+      margin: 14px 0 6px;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12px;
+      font-size: 9.5px;
+    }
+    .data-table thead {
+      display: table-header-group;
+    }
+    .data-table tfoot {
+      display: table-row-group;
+    }
+    .data-table tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .data-table th {
+      background: #1e293b;
+      color: #ffffff;
+      font-weight: 700;
+      padding: 6px 7px;
+      border: 1px solid #1e293b;
+      text-transform: uppercase;
+      font-size: 8.5px;
+      letter-spacing: 0.3px;
+    }
+    .data-table td {
+      padding: 5px 7px;
+      border: 1px solid #cbd5e1;
+      color: #0f172a;
+      vertical-align: top;
+      word-break: break-word;
+    }
+    .data-table tr.alt-row td {
+      background: #f8fafc;
+    }
+    .summary-table td.kv-label {
+      background: #f8fafc;
+      color: #334155;
+      font-weight: 600;
+    }
+    .summary-table td.kv-val {
+      text-align: right;
+      font-weight: 700;
+      color: #0f172a;
+      background: #ffffff;
+    }
+    .totals-row td {
+      background: #f1f5f9 !important;
+      font-weight: 800;
+      border-top: 2px solid #475569;
+      border-bottom: 2px solid #475569;
+    }
+    .empty-cell {
+      text-align: center !important;
+      font-style: italic;
+      color: #64748b;
+      padding: 12px !important;
+    }
+    .signoff-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 18px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .signoff-table td {
+      width: 50%;
+      vertical-align: top;
+      padding: 10px 16px 4px 0;
+      border: none;
+    }
+    .sig-label {
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #475569;
+    }
+    .sig-line {
+      height: 28px;
+      border-bottom: 1px solid #334155;
+      max-width: 240px;
+      margin-bottom: 5px;
+    }
+    .sig-name {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .sig-role, .sig-date {
+      font-size: 9px;
+      color: #475569;
+    }
+    .doc-footer {
+      margin-top: 12px;
+      padding-top: 6px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 8.5px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <div class="letterhead">
+    <div>
+      <h1 class="company-name">${escapeHtml(COMPANY_NAME)}</h1>
+      <div class="report-title">${escapeHtml(title)}</div>
+      <div class="company-loc">${escapeHtml(COMPANY_LOCATION)}</div>
+    </div>
+    <div style="text-align:right; font-size:9px; color:#475569;">
+      <div><strong>Format:</strong> Official Tabular PDF</div>
+      <div><strong>Printed:</strong> ${escapeHtml(generatedDate)} ${escapeHtml(generatedTime)}</div>
+    </div>
+  </div>
+
+  <table class="meta-table">
+    <tr>
+      <td class="meta-k">Document Ref</td>
+      <td class="meta-v">${escapeHtml(docRef || filename)}</td>
+      <td class="meta-k">Report Period</td>
+      <td class="meta-v">${escapeHtml(subtitle || 'Current Selection')}</td>
+    </tr>
+    <tr>
+      <td class="meta-k">Prepared By</td>
+      <td class="meta-v">${escapeHtml(generatedBy)}</td>
+      <td class="meta-k">Generated Date</td>
+      <td class="meta-v">${escapeHtml(generatedDate)}</td>
+    </tr>
+  </table>
+
+  ${summaryTableHtml}
+  ${tablesHtml}
+  ${signoffHtml}
+
+  <div class="doc-footer">
+    <span>${escapeHtml(COMPANY_NAME)} — Official Tabular Report</span>
+    <span>Ref: ${escapeHtml(docRef || filename)}</span>
+  </div>
+</body>
+</html>`;
+
+  // Render inside an isolated hidden iframe so browser popup blockers never interfere
+  // and ONLY the formal tabular document is printed/saved as PDF.
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(iframe);
+
+  const iframeDoc = iframe.contentWindow?.document;
+  if (!iframeDoc) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  iframeDoc.open();
+  iframeDoc.write(html);
+  iframeDoc.close();
+
+  const cleanup = () => {
+    setTimeout(() => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    }, 800);
+  };
+
+  setTimeout(() => {
+    try {
+      const win = iframe.contentWindow;
+      if (win) {
+        win.focus();
+        win.onafterprint = cleanup;
+        win.print();
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('Tabular PDF print failed:', err);
+    } finally {
+      setTimeout(cleanup, 3000);
+    }
+  }, 180);
+}

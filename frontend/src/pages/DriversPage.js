@@ -1187,6 +1187,82 @@ function DriversPage() {
           {/* ---------------- Drivers list ---------------- */}
           {view === 'drivers' && (
             <div className="content-section">
+              {/* Automated Driver License & Contract Expiry Reminder Banner */}
+              {(() => {
+                const expiryItems = [];
+                (drivers || []).forEach((drv) => {
+                  if (drv.status === 'inactive') return;
+                  (drv.compliance_alerts || []).forEach((al) => {
+                    expiryItems.push({ driver: drv, ...al });
+                  });
+                });
+                if (expiryItems.length === 0) return null;
+                expiryItems.sort((a, b) => a.days_remaining - b.days_remaining);
+                return (
+                  <div
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1.5px solid #FCD34D',
+                      borderRadius: 12,
+                      padding: '12px 16px',
+                      marginBottom: 14,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400E', fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>
+                      <i className="fas fa-id-card" style={{ fontSize: 15 }}></i>
+                      <span>Driver License &amp; Contract Expiry Reminders ({expiryItems.length} Upcoming / Expired)</span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {expiryItems.map((item, idx) => {
+                        const isExpired = item.window === 'expired';
+                        const isOneWeek = item.window === 'one_week';
+                        const tag = isExpired
+                          ? 'EXPIRED'
+                          : isOneWeek
+                            ? `1-WEEK REMINDER (${item.days_remaining}d left)`
+                            : `1-MONTH REMINDER (${item.days_remaining}d left)`;
+                        return (
+                          <button
+                            key={`${item.driver.driver_id}-${item.key}-${idx}`}
+                            type="button"
+                            onClick={() => openDetails(item.driver)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 10px',
+                              borderRadius: 8,
+                              border: `1px solid ${isExpired || isOneWeek ? '#FCA5A5' : '#FDE68A'}`,
+                              background: isExpired || isOneWeek ? '#FEF2F2' : '#FFFFFF',
+                              color: isExpired || isOneWeek ? '#991B1B' : '#92400E',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 800,
+                                padding: '2px 6px',
+                                borderRadius: 4,
+                                background: isExpired ? '#991B1B' : isOneWeek ? '#DC2626' : '#D97706',
+                                color: '#FFFFFF',
+                              }}
+                            >
+                              {tag}
+                            </span>
+                            <strong>{item.driver.user?.full_name || `Driver #${item.driver.driver_id}`}</strong>
+                            <span>{item.document_label} ({formatDate(item.expiry_date)})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="drivers-toolbar">
                 <div className="toolbar-left">
                   <div className="search-bar">
@@ -1279,7 +1355,31 @@ function DriversPage() {
                               );
                             })()}
                           </td>
-                          <td>{driver.contract_end ? `Valid until ${formatDate(driver.contract_end)}` : 'Not set'}</td>
+                          <td>
+                            <div>{driver.contract_end ? `Valid until ${formatDate(driver.contract_end)}` : 'Not set'}</div>
+                            {(driver.compliance_alerts || []).map((al) => (
+                              <div
+                                key={al.key}
+                                style={{
+                                  marginTop: 4,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: al.window === 'one_month' ? '#92400e' : '#991b1b',
+                                  background: al.window === 'one_month' ? '#fef3c7' : '#fee2e2',
+                                  border: `1px solid ${al.window === 'one_month' ? '#fcd34d' : '#fca5a5'}`,
+                                  padding: '2px 7px',
+                                  borderRadius: 5,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  marginRight: 4,
+                                }}
+                              >
+                                <i className="fas fa-calendar-times"></i>
+                                {al.document_label}: {al.days_remaining <= 0 ? 'EXPIRED' : `${al.days_remaining}d left`}
+                              </div>
+                            ))}
+                          </td>
                           <td>{driver.user?.phone || '—'}</td>
                           <td className="action-cell">
                             <div className="driver-action-buttons">

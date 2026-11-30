@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Modal,
   View,
@@ -11,6 +11,7 @@ import {
   ScrollView,
   Platform,
   KeyboardAvoidingView,
+  AppState,
 } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -27,6 +28,7 @@ export default function ProofOfDeliveryModal({
   const [receivedBy, setReceivedBy] = useState("");
   const [deliveryNotes, setDeliveryNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const pickingRef = useRef(false);
 
   const deliveryId = delivery?.delivery_id || delivery?.id;
   const clientName = delivery?.clientName || delivery?.customer?.full_name || "Customer";
@@ -37,23 +39,30 @@ export default function ProofOfDeliveryModal({
   useEffect(() => {
     if (!visible || Platform.OS !== "android") return;
     let active = true;
-    ImagePicker.getPendingResultAsync?.()
-      .then((results) => {
-        if (!active || !Array.isArray(results) || results.length === 0) return;
-        const latest = results[0];
-        if (latest && !latest.canceled && latest.assets?.[0]?.uri) {
-          const asset = latest.assets[0];
-          setPhoto({
-            uri: asset.uri,
-            base64: null,
-            fileName: asset.fileName || `pod-${deliveryId || "img"}-${Date.now()}.jpg`,
-            mimeType: asset.mimeType || "image/jpeg",
-          });
-        }
-      })
-      .catch(() => {});
+    const recoverPending = () => {
+      ImagePicker.getPendingResultAsync?.()
+        .then((results) => {
+          if (!active || !Array.isArray(results) || results.length === 0) return;
+          const latest = results[0];
+          if (latest && !latest.canceled && latest.assets?.[0]?.uri) {
+            const asset = latest.assets[0];
+            setPhoto({
+              uri: asset.uri,
+              base64: null,
+              fileName: asset.fileName || `pod-${deliveryId || "img"}-${Date.now()}.jpg`,
+              mimeType: asset.mimeType || "image/jpeg",
+            });
+          }
+        })
+        .catch(() => {});
+    };
+    recoverPending();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") recoverPending();
+    });
     return () => {
       active = false;
+      sub?.remove?.();
     };
   }, [visible, deliveryId]);
 
@@ -71,6 +80,8 @@ export default function ProofOfDeliveryModal({
   };
 
   const handleTakePhoto = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== "granted") {
@@ -81,12 +92,14 @@ export default function ProofOfDeliveryModal({
         return;
       }
 
+      // IMPORTANT: quality: 1 forces expo-image-picker's RawImageExporter on Android,
+      // which streams file bytes without decoding a 12MP–50MP Bitmap into Java RAM (prevents OOM crash on checkmark!)
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
-        allowsEditing: false, // Prevents Android OS intent crop crash
-        quality: 0.35, // Smaller JPEG prevents Android OOM & speeds up upload
+        allowsEditing: false,
+        quality: 1,
         exif: false,
-        base64: false, // Prevents Hermes/V8 Out of Memory crashes on high-res camera capture
+        base64: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -101,10 +114,14 @@ export default function ProofOfDeliveryModal({
     } catch (err) {
       console.warn("Camera Error:", err);
       Alert.alert("Camera Error", err?.message || "Could not open camera.");
+    } finally {
+      pickingRef.current = false;
     }
   };
 
   const handlePickPhoto = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== "granted") {
@@ -118,7 +135,7 @@ export default function ProofOfDeliveryModal({
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsEditing: false,
-        quality: 0.35,
+        quality: 1,
         exif: false,
         base64: false,
       });
@@ -135,6 +152,8 @@ export default function ProofOfDeliveryModal({
     } catch (err) {
       console.warn("Photo Error:", err);
       Alert.alert("Photo Error", err?.message || "Could not choose photo.");
+    } finally {
+      pickingRef.current = false;
     }
   };
 

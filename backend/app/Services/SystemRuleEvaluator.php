@@ -60,6 +60,8 @@ class SystemRuleEvaluator
             'gps_disconnect_alerts' => 0,
             'critical_alerts' => 0,
             'idle_alerts' => 0,
+            'expiry_alerts' => 0,
+            'decommission_alerts' => 0,
         ];
 
         $settings = SystemSetting::getSettings();
@@ -113,7 +115,180 @@ class SystemRuleEvaluator
             );
         }
 
+        // 4. Document Expiry Reminders (1 Month Before, 1 Week Before, and Expired)
+        if (!empty($rules['document_expiry']['enabled'])) {
+            $this->checkDocumentExpiries($summary);
+        }
+
+        // 5. Vehicle Maintenance History & Decommission Prompt
+        if (!empty($rules['decommission_alert']['enabled'])) {
+            $this->checkVehicleDecommissionCandidates($summary);
+        }
+
         return $summary;
+    }
+
+    /**
+     * Checks Vehicle Insurance, LTO Registration, Driver Licenses, and Driver Contracts.
+     * Fires deduplicated reminders to Admin & Staff:
+     *  - 1 month before expiry (8–30 days remaining)
+     *  - 1 week before expiry (1–7 days remaining)
+     *  - On/after expiration (<= 0 days remaining)
+     */
+    private function checkDocumentExpiries(array &$summary): void
+    {
+        try {
+            $today = now()->startOfDay();
+
+            // 1. Active Vehicles (Primary Insurance, TPL Insurance, LTO Registration, Emission, PTO, PPA, and Custom Permits)
+            $vehicles = Vehicle::with('compliancePermits')->where('status', '!=', 'decommissioned')->get();
+            foreach ($vehicles as $veh) {
+                $plate = $veh->plate_number ?: ("Vehicle #{$veh->vehicle_id}");
+                $model = $veh->vehicle_name ?: trim(($veh->brand ? $veh->brand . ' ' : '') . ($veh->model ?: 'Truck'));
+                $subject = "{$plate} ({$model})";
+
+                $docs = [
+                    'Insurance Policy' => $veh->insurance_valid_until,
+                    'TPL Insurance (CTPL)' => $veh->tpl_valid_until,
+                    'LTO Registration' => $veh->registration_valid_until ?: $veh->expiration_date,
+                    'Emission Certificate' => $veh->emission_expiry_date,
+                    'PTO Permit' => $veh->pto_expiry_date,
+                    'PPA Permit' => $veh->ppa_expiry_date,
+                ];
+
+                foreach ($veh->compliancePermits ?? [] as $permit) {
+                    if (in_array(strtolower((string) ($permit->status ?? '')), ['revoked'], true)) {
+                        continue;
+                    }
+                    if (!empty($permit->expiry_date)) {
+                        $pLabel = $permit->permit_name ?: ($permit->permit_category ?: 'Trucking Permit');
+                        if (!empty($permit->permit_number)) {
+                            $pLabel .= " (#{$permit->permit_number})";
+                        }
+                        $docs[$pLabel] = $permit->expiry_date;
+                    }
+                }
+
+                foreach ($docs as $docLabel => $dateVal) {
+                    $this->dispatchExpiryNotification($subject, $docLabel, $dateVal, '/vehicles', $today, $summary);
+                }
+            }
+
+            // 2. Active Drivers (Driver's License & Contract)
+            $drivers = Driver::with('user')->where('status', '!=', 'inactive')->get();
+            foreach ($drivers as $drv) {
+                $driverName = $drv->user?->full_name ?: ("Driver #{$drv->driver_id}");
+                $licCode = $drv->license_number ? " ({$drv->license_number})" : '';
+                $subject = "{$driverName}{$licCode}";
+
+                $docs = [
+                    "Driver's License" => $drv->license_expiry_date,
+                    'Employment Contract' => $drv->contract_end,
+                ];
+
+                foreach ($docs as $docLabel => $dateVal) {
+                    $this->dispatchExpiryNotification($subject, $docLabel, $dateVal, '/drivers', $today, $summary);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Document expiry rule check error: ' . $e->getMessage());
+        }
+    }
+
+    private function dispatchExpiryNotification(
+        string $subject,
+        string $docLabel,
+        $rawDate,
+        string $link,
+        Carbon $today,
+        array &$summary
+    ): void {
+        if (empty($rawDate)) {
+            return;
+        }
+
+        try {
+            $expiry = Carbon::parse($rawDate)->startOfDay();
+        } catch (\Throwable $e) {
+            return;
+        }
+
+        $daysRemaining = (int) $today->diffInDays($expiry, false);
+        if ($daysRemaining > 30) {
+            return;
+        }
+
+        $formattedDate = $expiry->format('M d, Y');
+
+        if ($daysRemaining <= 0) {
+            $title = "[EXPIRED] {$docLabel} — {$subject}";
+            $message = "{$docLabel} for {$subject} expired on {$formattedDate}. Renew immediately before dispatching.";
+            $dedupeWindow = now()->subDays(7);
+        } elseif ($daysRemaining <= 7) {
+            $dayWord = $daysRemaining === 1 ? 'day' : 'days';
+            $title = "[1-Week Reminder] {$docLabel} — {$subject}";
+            $message = "URGENT: {$docLabel} for {$subject} expires in {$daysRemaining} {$dayWord} ({$formattedDate}). Please renew immediately.";
+            // Remind once within the 1-week window (covers this expiry cycle)
+            $dedupeWindow = now()->subDays(10);
+        } else {
+            $title = "[1-Month Reminder] {$docLabel} — {$subject}";
+            $message = "{$docLabel} for {$subject} will expire in {$daysRemaining} days ({$formattedDate}). Prepare renewal requirements early.";
+            // Notify once during the 1-month window; 1-week window has a distinct title so it reminds again!
+            $dedupeWindow = now()->subDays(25);
+        }
+
+        $alreadySent = AppNotification::where('title', $title)
+            ->where('message', 'like', "%{$formattedDate}%")
+            ->where('created_at', '>=', $dedupeWindow)
+            ->exists();
+
+        if (!$alreadySent) {
+            AppNotification::notify('compliance', $title, $message, $link);
+            $summary['expiry_alerts']++;
+        }
+    }
+
+    /**
+     * Checks active fleet vehicles for high maintenance spend / frequent maintenance / repeated breakdowns
+     * and prompts Admin & Staff to decommission high-risk trucks.
+     */
+    private function checkVehicleDecommissionCandidates(array &$summary): void
+    {
+        try {
+            Vehicle::clearThresholdCache();
+            $vehicles = Vehicle::with(['maintenances', 'deliveries'])
+                ->where('status', '!=', 'decommissioned')
+                ->get();
+
+            foreach ($vehicles as $veh) {
+                $health = $veh->maintenance_health;
+                if (empty($health['recommend_decommission'])) {
+                    continue;
+                }
+
+                $plate = $veh->plate_number ?: ("Vehicle #{$veh->vehicle_id}");
+                $model = trim(($veh->brand ? $veh->brand . ' ' : '') . ($veh->model ?: 'Truck'));
+                $title = "[DECOMMISSION PROMPT] {$plate} ({$model})";
+
+                $alreadySent = AppNotification::where('title', $title)
+                    ->where('created_at', '>=', now()->subDays(7))
+                    ->exists();
+
+                if (!$alreadySent) {
+                    $reasonText = implode('; ', $health['decommission_reasons'] ?? []);
+                    $spendFormatted = '₱' . number_format((float) ($health['total_maintenance_spend'] ?? 0), 2);
+                    AppNotification::notify(
+                        'maintenance',
+                        $title,
+                        "{$plate} has {$health['maintenance_count']} maintenance records ({$spendFormatted} total spend) and {$health['breakdown_count']} breakdowns. Reasons: {$reasonText}. Review for decommissioning.",
+                        '/vehicles'
+                    );
+                    $summary['decommission_alerts']++;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Vehicle decommission rule check error: ' . $e->getMessage());
+        }
     }
 
     private function purgeExpiredArchives(Carbon $cutoff, array &$summary): void

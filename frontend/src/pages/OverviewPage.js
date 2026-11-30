@@ -289,6 +289,7 @@ function OverviewPage() {
   const [activityCategoryFilter, setActivityCategoryFilter] = useState('all');
   const [staffUsers, setStaffUsers] = useState([]);
   const [staffRoleId, setStaffRoleId] = useState(5);
+  const [adminRoleId, setAdminRoleId] = useState(2);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [currentDate, setCurrentDate] = useState('');
@@ -313,13 +314,30 @@ function OverviewPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeactivateModal, setShowDeactivateModal] = useState(false);
+  const [showForceResetModal, setShowForceResetModal] = useState(false);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState(null);
+  const [securityActionPassword, setSecurityActionPassword] = useState('');
+  const [securityActionError, setSecurityActionError] = useState('');
   const [toast, setToast] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
+  const currentAuthUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('auth_user') || '{}');
+    } catch {
+      return {};
+    }
+  })();
+
+  const isAccountAdmin = (u) => {
+    const rn = (u?.role?.role_name || '').toLowerCase();
+    return rn.includes('admin') || Number(u?.role_id) === 1 || Number(u?.role_id) === 2;
+  };
+
   const [addForm, setAddForm] = useState({
+    account_role: 'staff', // 'staff' | 'admin'
     first_name: '',
     middle_name: '',
     last_name: '',
@@ -329,6 +347,7 @@ function OverviewPage() {
     philhealth_number: '',
     pagibig_number: '',
     deductible_taxes: '',
+    admin_confirm_password: '',
     photo: null,
     photoPreview: null,
   });
@@ -427,10 +446,16 @@ function OverviewPage() {
         || rolesData.find((r) => r.role_id === 5);
       setStaffRoleId(staffRole ? staffRole.role_id : 5);
 
-      const staffUsersList = usersData.filter((u) =>
-        u.role_id === 5 || u.role?.role_name?.toLowerCase() === 'staff'
-      );
-      setStaffUsers(staffUsersList);
+      const adminRole = rolesData.find((r) => r.role_name?.toLowerCase() === 'admin')
+        || rolesData.find((r) => r.role_id === 2);
+      setAdminRoleId(adminRole ? adminRole.role_id : 2);
+
+      // Show both Admin and Staff accounts in the unified management table
+      const managedAccountsList = usersData.filter((u) => {
+        const rn = (u.role?.role_name || '').toLowerCase();
+        return u.role_id === 5 || u.role_id === 2 || u.role_id === 1 || rn === 'staff' || rn.includes('admin');
+      });
+      setStaffUsers(managedAccountsList);
 
       // Construct Unified Dynamic Activities
       const dynamicActivities = [];
@@ -831,6 +856,7 @@ function OverviewPage() {
 
   const openAddModal = () => {
     setAddForm({
+      account_role: 'staff',
       first_name: '',
       middle_name: '',
       last_name: '',
@@ -840,6 +866,7 @@ function OverviewPage() {
       philhealth_number: '',
       pagibig_number: '',
       deductible_taxes: '',
+      admin_confirm_password: '',
       photo: null,
       photoPreview: null,
     });
@@ -849,12 +876,26 @@ function OverviewPage() {
   };
 
   const saveNewStaff = async () => {
-    const { first_name, middle_name, last_name, email, phone, sss_number, philhealth_number, pagibig_number, deductible_taxes, photo } = addForm;
+    const {
+      account_role,
+      first_name,
+      middle_name,
+      last_name,
+      email,
+      phone,
+      sss_number,
+      philhealth_number,
+      pagibig_number,
+      deductible_taxes,
+      admin_confirm_password,
+      photo,
+    } = addForm;
+    const creatingAdmin = account_role === 'admin';
     const errs = {};
 
-    if (!photo) errs.photo = 'Profile photo is required.';
+    if (!creatingAdmin && !photo) errs.photo = 'Profile photo is required.';
     if (!first_name?.trim()) errs.first_name = 'First name is required.';
-    if (!middle_name?.trim()) errs.middle_name = 'Middle name is required (or N/A).';
+    if (!creatingAdmin && !middle_name?.trim()) errs.middle_name = 'Middle name is required (or N/A).';
     if (!last_name?.trim()) errs.last_name = 'Last name is required.';
     if (!email?.trim()) {
       errs.email = 'Email address is required.';
@@ -866,10 +907,15 @@ function OverviewPage() {
     } else if (!validatePhoneNumber(phone)) {
       errs.phone = 'Phone must start with "09" and be exactly 11 digits (e.g. 09123456789).';
     }
-    if (!sss_number?.trim()) errs.sss_number = 'SSS number is required.';
-    if (!philhealth_number?.trim()) errs.philhealth_number = 'PhilHealth number is required.';
-    if (!pagibig_number?.trim()) errs.pagibig_number = 'Pag-IBIG number is required.';
-    if (!deductible_taxes?.trim()) errs.deductible_taxes = 'Deductible taxes info is required.';
+    if (!creatingAdmin) {
+      if (!sss_number?.trim()) errs.sss_number = 'SSS number is required.';
+      if (!philhealth_number?.trim()) errs.philhealth_number = 'PhilHealth number is required.';
+      if (!pagibig_number?.trim()) errs.pagibig_number = 'Pag-IBIG number is required.';
+      if (!deductible_taxes?.trim()) errs.deductible_taxes = 'Deductible taxes info is required.';
+    }
+    if (creatingAdmin && !admin_confirm_password?.trim()) {
+      errs.admin_confirm_password = 'Enter your current Admin password to authorize creating a new Admin.';
+    }
 
     if (Object.keys(errs).length > 0) {
       setAddFormErrors(errs);
@@ -884,27 +930,29 @@ function OverviewPage() {
       const fullName = `${first_name.trim()} ${middlePart}${last_name.trim()}`.trim();
 
       const payload = {
-        role_id: staffRoleId || 5,
+        role_id: creatingAdmin ? (adminRoleId || 2) : (staffRoleId || 5),
         first_name: first_name.trim(),
-        middle_name: middle_name.trim(),
+        middle_name: middle_name?.trim() || '',
         last_name: last_name.trim(),
         full_name: fullName,
         email: email.trim(),
         phone: phone.trim(),
-        sss_number: sss_number.trim(),
-        philhealth_number: philhealth_number.trim(),
-        pagibig_number: pagibig_number.trim(),
-        deductible_taxes: deductible_taxes.trim(),
+        sss_number: sss_number?.trim() || null,
+        philhealth_number: philhealth_number?.trim() || null,
+        pagibig_number: pagibig_number?.trim() || null,
+        deductible_taxes: deductible_taxes?.trim() || null,
         status: 'active',
       };
+      if (creatingAdmin) payload.admin_confirm_password = admin_confirm_password;
       if (photo) payload.photo = photo;
 
       await api.post('/users', payload);
       setShowAddModal(false);
       setToast({
         type: 'success',
-        message: `Staff account created! Temporary login credentials have been emailed to ${email.trim()}.`,
+        message: `${creatingAdmin ? 'Admin' : 'Staff'} account created! Temporary login credentials have been emailed to ${email.trim()}.`,
       });
+      setTimeout(() => setToast(null), 6000);
       await loadData();
     } catch (err) {
       const errors = err.response?.data?.errors;
@@ -913,7 +961,7 @@ function OverviewPage() {
         setFormError(errors[firstKey][0]);
         setAddFormErrors((prev) => ({ ...prev, [firstKey]: errors[firstKey][0] }));
       } else {
-        setFormError(err.response?.data?.message || 'Could not add staff member.');
+        setFormError(err.response?.data?.message || `Could not add ${creatingAdmin ? 'admin' : 'staff'} account.`);
       }
     } finally {
       setSaving(false);
@@ -976,19 +1024,63 @@ function OverviewPage() {
 
   const openDeactivateModal = (staff) => {
     setSelectedStaff(staff);
+    setSecurityActionPassword('');
+    setSecurityActionError('');
     setShowDeactivateModal(true);
   };
 
   const confirmDeactivate = async () => {
     const staff = selectedStaff;
+    setSecurityActionError('');
+    const targetAdmin = isAccountAdmin(staff);
+    if (targetAdmin && !securityActionPassword.trim()) {
+      setSecurityActionError('Enter your current Admin password to deactivate an Admin account.');
+      return;
+    }
+    setSaving(true);
     try {
-      await api.patch(`/users/${staff.user_id}`, { status: 'inactive' });
+      const payload = { status: 'inactive' };
+      if (targetAdmin) payload.admin_confirm_password = securityActionPassword;
+      await api.patch(`/users/${staff.user_id}`, payload);
       setShowDeactivateModal(false);
       await loadData();
-      setToast({ message: `${staff.full_name} deactivated.`, undoId: staff.user_id });
-      setTimeout(() => setToast(null), 5000);
+      setToast({ message: `${staff.full_name} deactivated and all active sessions revoked.`, undoId: staff.user_id });
+      setTimeout(() => setToast(null), 6000);
     } catch (err) {
-      setShowDeactivateModal(false);
+      const msg = err.response?.data?.message || 'Could not deactivate account.';
+      setSecurityActionError(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openForceResetModal = (staff) => {
+    setSelectedStaff(staff);
+    setSecurityActionPassword('');
+    setSecurityActionError('');
+    setShowForceResetModal(true);
+  };
+
+  const confirmForceLogoutAndReset = async () => {
+    const staff = selectedStaff;
+    setSecurityActionError('');
+    const targetAdmin = isAccountAdmin(staff);
+    if (targetAdmin && !securityActionPassword.trim()) {
+      setSecurityActionError('Enter your current Admin password to force-reset another Admin account.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload = targetAdmin ? { admin_confirm_password: securityActionPassword } : {};
+      const res = await api.post(`/users/${staff.user_id}/force-logout-reset`, payload);
+      setShowForceResetModal(false);
+      await loadData();
+      setToast({ message: res.data?.message || `All sessions killed & temporary password emailed to ${staff.email}.` });
+      setTimeout(() => setToast(null), 6000);
+    } catch (err) {
+      setSecurityActionError(err.response?.data?.message || 'Force logout & reset failed.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1497,7 +1589,7 @@ function OverviewPage() {
               <div className="content-section admin-accounts" style={{ gridColumn: 'span 2' }}>
                 <div className="section-header" style={{ flexWrap: 'wrap', gap: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                    <h3 className="section-title"><i className="fas fa-users-cog"></i> Staff Accounts</h3>
+                    <h3 className="section-title"><i className="fas fa-users-cog"></i> Admin &amp; Staff Accounts</h3>
                     <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
                       ({activeStaff.length} Active • {deactivatedStaff.length} Inactive)
                     </span>
@@ -1563,7 +1655,7 @@ function OverviewPage() {
                     )}
 
                     <button className="btn-add-admin" onClick={openAddModal}>
-                      <i className="fas fa-plus"></i> Add Staff
+                      <i className="fas fa-plus"></i> Add Account
                     </button>
                   </div>
                 </div>
@@ -1572,8 +1664,8 @@ function OverviewPage() {
                   <table className="data-table admin-table">
                     <thead>
                       <tr>
-                        <th>Staff ID</th>
-                        <th>Name</th>
+                        <th>Account ID</th>
+                        <th>Name &amp; Role</th>
                         <th>Email</th>
                         <th>Status</th>
                         <th>Action</th>
@@ -1585,12 +1677,14 @@ function OverviewPage() {
                       ) : currentStaff.length === 0 ? (
                         <tr>
                           <td colSpan="5" style={{ textAlign: 'center', padding: 24, color: '#888' }}>
-                            {staffSearchQuery ? 'No staff matching search query.' : accountsView === 'active' ? 'No active staff accounts.' : 'No deactivated staff accounts.'}
+                            {staffSearchQuery ? 'No accounts matching search query.' : accountsView === 'active' ? 'No active admin or staff accounts.' : 'No deactivated accounts.'}
                           </td>
                         </tr>
                       ) : accountsView === 'active' ? (
                         currentStaff.map((staff) => {
-                          const staffId = `STF${String(staff.user_id).padStart(4, '0')}`;
+                          const rowIsAdmin = isAccountAdmin(staff);
+                          const isSelf = Number(currentAuthUser?.user_id) === Number(staff.user_id);
+                          const staffId = `${rowIsAdmin ? 'ADM' : 'STF'}${String(staff.user_id).padStart(4, '0')}`;
                           const isOpen = expandedStaffId === staff.user_id;
                           return (
                             <Fragment key={staff.user_id}>
@@ -1605,10 +1699,32 @@ function OverviewPage() {
                                       <img src={staff.profile_photo_url} alt={staff.full_name} className="staff-avatar-thumb" />
                                     ) : (
                                       <div className="staff-avatar-placeholder">
-                                        {staff.full_name ? staff.full_name.charAt(0).toUpperCase() : 'S'}
+                                        {staff.full_name ? staff.full_name.charAt(0).toUpperCase() : (rowIsAdmin ? 'A' : 'S')}
                                       </div>
                                     )}
-                                    <span>{staff.full_name}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      <span>{staff.full_name}</span>
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          fontWeight: 800,
+                                          padding: '2px 7px',
+                                          borderRadius: 999,
+                                          background: rowIsAdmin ? '#FEE2E2' : '#E2E8F0',
+                                          color: rowIsAdmin ? '#B91C1C' : '#334155',
+                                          border: `1px solid ${rowIsAdmin ? '#FCA5A5' : '#CBD5E1'}`,
+                                          textTransform: 'uppercase',
+                                          letterSpacing: 0.3,
+                                        }}
+                                      >
+                                        {rowIsAdmin ? 'Admin' : 'Staff'}
+                                      </span>
+                                      {isSelf && (
+                                        <span style={{ fontSize: 10, fontWeight: 700, color: '#0369A1', background: '#E0F2FE', padding: '1px 6px', borderRadius: 4 }}>
+                                          You
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </td>
                                 <td>{staff.email}</td>
@@ -1618,7 +1734,37 @@ function OverviewPage() {
                                     <button className="btn-edit" type="button" onClick={(e) => { e.stopPropagation(); openEditModal(staff); }}>
                                       <i className="fas fa-pen"></i> Edit
                                     </button>
-                                    <button className="btn-deactivate" type="button" onClick={(e) => { e.stopPropagation(); openDeactivateModal(staff); }}>
+                                    {!isSelf && (
+                                      <button
+                                        type="button"
+                                        title="Emergency Compromise Response: Immediately kill all active sessions & email a new temporary password"
+                                        onClick={(e) => { e.stopPropagation(); openForceResetModal(staff); }}
+                                        style={{
+                                          padding: '6px 10px',
+                                          borderRadius: 6,
+                                          border: '1px solid #F59E0B',
+                                          background: '#FFFBEB',
+                                          color: '#B45309',
+                                          fontSize: 12,
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4,
+                                          whiteSpace: 'nowrap',
+                                        }}
+                                      >
+                                        <i className="fas fa-shield-alt"></i> Reset
+                                      </button>
+                                    )}
+                                    <button
+                                      className="btn-deactivate"
+                                      type="button"
+                                      disabled={isSelf}
+                                      title={isSelf ? 'You cannot deactivate your own account' : 'Deactivate & revoke all active sessions'}
+                                      style={isSelf ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                                      onClick={(e) => { e.stopPropagation(); if (!isSelf) openDeactivateModal(staff); }}
+                                    >
                                       Deactivate
                                     </button>
                                   </div>
@@ -2120,13 +2266,87 @@ function OverviewPage() {
           <div className="modal-content deactivate-content">
             <div className="deactivate-body">
               <div className="deactivate-header">
-                <div className="deactivate-icon"><i className="fas fa-trash-alt"></i></div>
-                <h3>Deactivate Staff Account</h3>
+                <div className="deactivate-icon"><i className="fas fa-user-slash"></i></div>
+                <h3>Deactivate {isAccountAdmin(selectedStaff) ? 'Admin' : 'Staff'} Account</h3>
               </div>
-              <p>Are you sure you want to deactivate staff <span className="admin-name-highlight">{selectedStaff?.full_name}</span>? The account will be moved to Inactive Accounts.</p>
+              <p>
+                Are you sure you want to deactivate <span className="admin-name-highlight">{selectedStaff?.full_name}</span>?
+                All active browser and mobile sessions will be <strong>immediately signed out</strong> and a security alert will be emailed.
+              </p>
+              {isAccountAdmin(selectedStaff) && (
+                <div style={{ margin: '12px 0', textAlign: 'left' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#991B1B', marginBottom: 4 }}>
+                    Admin Authorization Required — Enter Your Current Password *
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="Enter your Admin password"
+                    value={securityActionPassword}
+                    onChange={(e) => { setSecurityActionPassword(e.target.value); setSecurityActionError(''); }}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #FCA5A5', fontSize: 13, boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
+              {securityActionError && (
+                <div style={{ background: '#FEF2F2', border: '1px solid #FCA5A5', color: '#991B1B', padding: '8px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, marginBottom: 10, textAlign: 'left' }}>
+                  {securityActionError}
+                </div>
+              )}
               <div className="deactivate-actions">
                 <button className="btn-cancel-deactivate" onClick={() => setShowDeactivateModal(false)}>Cancel</button>
-                <button className="btn-confirm-deactivate" onClick={confirmDeactivate}>Deactivate</button>
+                <button className="btn-confirm-deactivate" disabled={saving} onClick={confirmDeactivate}>
+                  {saving ? 'Revoking...' : 'Deactivate & Revoke'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Emergency Force Logout & Password Reset Modal */}
+      {showForceResetModal && (
+        <div className="modal deactivate-modal" style={{ display: 'block' }}>
+          <div className="modal-content deactivate-content">
+            <div className="deactivate-body">
+              <div className="deactivate-header">
+                <div className="deactivate-icon" style={{ background: '#FEF3C7', color: '#B45309' }}>
+                  <i className="fas fa-shield-alt"></i>
+                </div>
+                <h3>Force Logout &amp; Reset Password</h3>
+              </div>
+              <p>
+                Use this if <span className="admin-name-highlight">{selectedStaff?.full_name}</span>&apos;s account may be compromised.
+                This will <strong>immediately terminate all active sessions</strong>, generate a new temporary password, email it to <strong>{selectedStaff?.email}</strong>, and force a password change on next sign-in.
+              </p>
+              {isAccountAdmin(selectedStaff) && (
+                <div style={{ margin: '12px 0', textAlign: 'left' }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#991B1B', marginBottom: 4 }}>
+                    Admin Authorization Required — Enter Your Current Password *
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="Enter your Admin password"
+                    value={securityActionPassword}
+                    onChange={(e) => { setSecurityActionPassword(e.target.value); setSecurityActionError(''); }}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #FCA5A5', fontSize: 13, boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
+              {securityActionError && (
+                <div style={{ background: '#FEF2F2', border: '1px solid #FCA5A5', color: '#991B1B', padding: '8px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, marginBottom: 10, textAlign: 'left' }}>
+                  {securityActionError}
+                </div>
+              )}
+              <div className="deactivate-actions">
+                <button className="btn-cancel-deactivate" onClick={() => setShowForceResetModal(false)}>Cancel</button>
+                <button
+                  className="btn-confirm-deactivate"
+                  disabled={saving}
+                  onClick={confirmForceLogoutAndReset}
+                  style={{ background: '#D97706' }}
+                >
+                  {saving ? 'Resetting...' : 'Force Logout & Reset'}
+                </button>
               </div>
             </div>
           </div>
@@ -2514,9 +2734,11 @@ function OverviewPage() {
                   <i className="fas fa-user-plus"></i>
                 </div>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: '#ffffff' }}>Add New Staff Account</h2>
+                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: '#ffffff' }}>
+                    {addForm.account_role === 'admin' ? 'Add New Admin Account' : 'Add New Staff Account'}
+                  </h2>
                   <p style={{ margin: '2px 0 0', fontSize: 12, color: 'rgba(255, 255, 255, 0.85)' }}>
-                    Fill in all required fields to register a new staff member
+                    Temporary login credentials will be securely emailed to their Gmail address
                   </p>
                 </div>
               </div>
@@ -2568,6 +2790,45 @@ function OverviewPage() {
               )}
 
               <form className="edit-form" onSubmit={(e) => e.preventDefault()} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* Account Role Selector (Staff or Admin) */}
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 8 }}>
+                    Account Role <span className="required">*</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    {[
+                      { value: 'staff', label: 'Staff Account', desc: 'Dispatch, fleet & inventory operations', icon: 'fas fa-user-tie' },
+                      { value: 'admin', label: 'Administrator Account', desc: 'Full system, finance & account control', icon: 'fas fa-user-shield' },
+                    ].map((opt) => {
+                      const active = addForm.account_role === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setAddForm((prev) => ({ ...prev, account_role: opt.value }));
+                            setAddFormErrors({});
+                            setFormError('');
+                          }}
+                          style={{
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            borderRadius: 8,
+                            border: active ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                            background: active ? '#fef2f2' : '#ffffff',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ fontSize: 13, fontWeight: 700, color: active ? '#b91c1c' : '#1e293b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <i className={opt.icon}></i> {opt.label}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Profile Photo Upload */}
                 <div
                   className={`photo-upload-section ${addFormErrors.photo ? 'input-error' : ''}`}
@@ -2764,7 +3025,7 @@ function OverviewPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 12px', borderBottom: '1.5px solid #f1f5f9', paddingBottom: 6 }}>
                     <i className="fas fa-id-card" style={{ color: '#dc2626', fontSize: 15 }}></i>
                     <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#1e293b', letterSpacing: '0.2px' }}>
-                      Government IDs &amp; Deductible Taxes
+                      Government IDs &amp; Deductible Taxes {addForm.account_role === 'admin' ? <span style={{ fontSize: 11.5, fontWeight: 500, color: '#64748b' }}>(Optional for Admin)</span> : null}
                     </h4>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
@@ -2825,6 +3086,27 @@ function OverviewPage() {
                     </div>
                   </div>
                 </div>
+
+                {/* Step-up Admin Password Confirmation when creating another Admin */}
+                {addForm.account_role === 'admin' && (
+                  <div style={{ background: '#FEF2F2', border: '1.5px solid #FCA5A5', borderRadius: 10, padding: '14px 16px' }}>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: '#991B1B', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <i className="fas fa-lock"></i> Admin Security Authorization Required
+                    </div>
+                    <p style={{ margin: '0 0 10px', fontSize: 12, color: '#7F1D1D' }}>
+                      Confirm your current Admin password to authorize provisioning a new Administrator account.
+                    </p>
+                    <input
+                      type="password"
+                      className={addFormErrors.admin_confirm_password ? 'input-error' : ''}
+                      placeholder="Enter your current Admin password *"
+                      value={addForm.admin_confirm_password || ''}
+                      onChange={(e) => handleAddFormFieldChange('admin_confirm_password', e.target.value)}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #FCA5A5', fontSize: 13, boxSizing: 'border-box', background: '#fff' }}
+                    />
+                    {addFormErrors.admin_confirm_password && <span className="field-error-text">{addFormErrors.admin_confirm_password}</span>}
+                  </div>
+                )}
               </form>
             </div>
 
@@ -2900,11 +3182,11 @@ function OverviewPage() {
               >
                 {saving ? (
                   <>
-                    <i className="fas fa-spinner fa-spin"></i> Adding Staff...
+                    <i className="fas fa-spinner fa-spin"></i> {addForm.account_role === 'admin' ? 'Creating Admin...' : 'Adding Staff...'}
                   </>
                 ) : (
                   <>
-                    <i className="fas fa-user-plus"></i> Add Staff
+                    <i className="fas fa-user-plus"></i> {addForm.account_role === 'admin' ? 'Add Admin' : 'Add Staff'}
                   </>
                 )}
               </button>

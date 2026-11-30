@@ -37,6 +37,18 @@ class SystemSetting extends Model
             'overdue_request_threshold' => ['value' => 2, 'unit' => 'days'],
             'archived_retention_duration' => ['value' => 2, 'unit' => 'months'],
             'critical_alert' => ['value' => 24, 'unit' => 'hours'],
+            'driver_reward' => [
+                'reward_type' => 'cash', // 'cash' | 'sack_of_rice' | 'both'
+                'cash_amount' => 1000,
+                'rice_sacks' => 1,
+                'rice_label' => 'Sack of Rice (50kg)',
+                'valid_until' => now()->endOfMonth()->toDateString(),
+            ],
+            'vehicle_decommission' => [
+                'max_maintenance_spend' => 50000,
+                'max_maintenance_count' => 5,
+                'max_breakdown_count' => 3,
+            ],
         ];
     }
 
@@ -47,6 +59,8 @@ class SystemSetting extends Model
             'idle_duration' => ['enabled' => true, 'severity' => 'medium'],
             'overdue_reminder' => ['enabled' => true, 'severity' => 'high'],
             'critical_alert' => ['enabled' => true, 'severity' => 'high'],
+            'document_expiry' => ['enabled' => true, 'severity' => 'high'],
+            'decommission_alert' => ['enabled' => true, 'severity' => 'high'],
         ];
     }
 

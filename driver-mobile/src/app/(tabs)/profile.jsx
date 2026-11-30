@@ -139,7 +139,10 @@ export default function Profile() {
       }
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        quality: 0.7,
+        allowsEditing: false,
+        quality: 1,
+        exif: false,
+        base64: false,
       });
       if (!res.canceled && res.assets?.length) {
         const asset = res.assets[0];
@@ -286,6 +289,8 @@ export default function Profile() {
 
   const handlePickImage = async (useCamera = false) => {
     setPhotoPickerVisible(false);
+    // Allow the React Native Modal to finish closing before launching the native Android Camera Activity
+    await new Promise((resolve) => setTimeout(resolve, 250));
     try {
       const permission = useCamera
         ? await ImagePicker.requestCameraPermissionsAsync()
@@ -299,17 +304,21 @@ export default function Profile() {
         return;
       }
 
+      // IMPORTANT: quality: 1 + allowsEditing: false prevents Android Bitmap OOM & crop intent crashes!
       const result = useCamera
         ? await ImagePicker.launchCameraAsync({
-            allowsEditing: true,
-            aspect: [1, 1],
-            quality: 0.8,
+            mediaTypes: ["images"],
+            allowsEditing: false,
+            quality: 1,
+            exif: false,
+            base64: false,
           })
         : await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ["images"],
-            allowsEditing: true,
-            aspect: [1, 1],
-            quality: 0.8,
+            allowsEditing: false,
+            quality: 1,
+            exif: false,
+            base64: false,
           });
 
       if (!result.canceled && result.assets?.[0]) {
@@ -487,11 +496,16 @@ export default function Profile() {
                 <Text style={styles.rewardCardSub}>
                   {driverReward.completed_deliveries || 0} completed deliveries • Top Leaderboard Rank
                 </Text>
+                {Boolean(driverReward.valid_until_label) && (
+                  <Text style={{ fontSize: 11, color: "#B45309", fontWeight: "700", marginTop: 3 }}>
+                    {driverReward.valid_until_label}
+                  </Text>
+                )}
               </View>
             </View>
             <View style={styles.bonusPill}>
               <Text style={styles.bonusPillText}>
-                +₱{Number(driverReward.bonus_amount || 1000).toLocaleString("en-PH")} Bonus
+                {driverReward.reward_label || `+₱${Number(driverReward.bonus_amount || 1000).toLocaleString("en-PH")} Bonus`}
               </Text>
             </View>
           </View>

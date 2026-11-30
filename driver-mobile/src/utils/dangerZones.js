@@ -1,5 +1,8 @@
+import { API_URL } from "../../services/api";
+
 /**
  * Pan-Mindanao Trucking & Logistics Danger Zones Catalog for Driver Mobile
+ * Auto-synced with live OpenStreetMap road constructions + backend incident hotspots.
  */
 
 export const HAZARD_CATEGORIES = {
@@ -37,6 +40,13 @@ export const HAZARD_CATEGORIES = {
     fillColor: "#A855F7",
     icon: "car",
     badgeText: "HEAVY CONGESTION",
+  },
+  road_construction: {
+    label: "Road Construction (Live OSM)",
+    color: "#EA580C",
+    fillColor: "#F97316",
+    icon: "construct",
+    badgeText: "ROAD CONSTRUCTION",
   },
   reported_incident: {
     label: "Reported Incident Spot",
@@ -223,4 +233,27 @@ export function findNearestUpcomingHazard(driverLocation, dangerZones = DEFAULT_
   }
 
   return nearest;
+}
+
+/**
+ * Fetch live danger zones (predefined + auto-updated OpenStreetMap road constructions + past incidents)
+ * Falls back gracefully to DEFAULT_DANGER_ZONES if offline.
+ */
+export async function fetchLiveDangerZones() {
+  try {
+    const res = await fetch(`${API_URL}/danger-zones`, {
+      headers: {
+        Accept: "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+    });
+    if (!res.ok) return DEFAULT_DANGER_ZONES;
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0) {
+      return data;
+    }
+  } catch (err) {
+    console.warn("Live danger zones fetch fallback:", err?.message);
+  }
+  return DEFAULT_DANGER_ZONES;
 }

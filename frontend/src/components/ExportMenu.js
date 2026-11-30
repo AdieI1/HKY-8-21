@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
-import { exportStyledExcel, exportStructuredCsv } from '../utils/reportExport';
+import { exportStyledExcel, exportStructuredCsv, exportTabularPdf } from '../utils/reportExport';
 
 /**
  * Reusable Export button with a clean minimalist dropdown for:
+ *  - Tabular PDF (.pdf) — clean formal tabular layout (not screen UI)
  *  - Formatted Excel (.xlsx) — executive layout, auto-fitted columns, zero ###
  *  - Structured CSV (.csv) — UTF-8 BOM, full metadata + totals
  */
@@ -12,7 +13,7 @@ function ExportMenu({
   className = '',
   style = undefined,
   disabled = false,
-  title = 'Export report as Excel or CSV',
+  title = 'Export report as Tabular PDF, Excel, or CSV',
   align = 'right',
   iconClass = 'fas fa-file-export',
 }) {
@@ -45,7 +46,9 @@ function ExportMenu({
     if (!spec) return;
     setExporting(true);
     try {
-      if (format === 'xlsx') {
+      if (format === 'pdf') {
+        exportTabularPdf(spec);
+      } else if (format === 'xlsx') {
         await exportStyledExcel(spec);
       } else {
         exportStructuredCsv(spec);
@@ -96,6 +99,36 @@ function ExportMenu({
             textAlign: 'left',
           }}
         >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => handleAction('pdf')}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 10,
+              padding: '9px 10px',
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 7,
+              cursor: 'pointer',
+              textAlign: 'left',
+              color: '#0f172a',
+              fontFamily: 'inherit',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = '#f8fafc'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+          >
+            <i className="fas fa-file-pdf" style={{ color: '#dc2626', fontSize: 16, marginTop: 2 }}></i>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>PDF (.pdf) — Tabular</div>
+              <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>
+                Formal tabular report with totals &amp; sign-off
+              </div>
+            </div>
+          </button>
+
           <button
             type="button"
             role="menuitem"

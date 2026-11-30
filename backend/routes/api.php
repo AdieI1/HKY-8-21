@@ -8,6 +8,7 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\DriverController;
 use App\Http\Controllers\VehicleController;
+use App\Http\Controllers\VehicleCompliancePermitController;
 use App\Http\Controllers\DeliveryRequestController;
 use App\Http\Controllers\DeliveryController;
 use App\Http\Controllers\DeliveryTrackingController;
@@ -80,6 +81,26 @@ Route::get('/fleet/availability-forecast', [
 Route::post('/login', [
     AuthController::class,
     'login'
+]);
+
+Route::post('/forgot-password', [
+    AuthController::class,
+    'forgotPassword'
+]);
+
+Route::post('/reset-password', [
+    AuthController::class,
+    'resetPassword'
+]);
+
+Route::get('/setup/status', [
+    AuthController::class,
+    'setupStatus'
+]);
+
+Route::post('/setup/initial-admin', [
+    AuthController::class,
+    'setupInitialAdmin'
 ]);
 
 Route::post('/customer/register', [
@@ -171,6 +192,10 @@ Route::middleware('auth:sanctum')->group(function () {
         'users/{user}/resend-credentials',
         [UserController::class, 'resendCredentials']
     );
+    Route::post(
+        'users/{user}/force-logout-reset',
+        [UserController::class, 'forceLogoutAndReset']
+    );
 
     Route::apiResource(
         'drivers',
@@ -211,6 +236,14 @@ Route::middleware('auth:sanctum')->group(function () {
         'vehicles',
         VehicleController::class
     );
+    Route::get(
+        'vehicles/{vehicle}/compliance-permits',
+        [VehicleCompliancePermitController::class, 'forVehicle']
+    );
+    Route::apiResource(
+        'vehicle-compliance-permits',
+        VehicleCompliancePermitController::class
+    )->only(['index', 'store', 'update', 'destroy']);
 
 
     /*

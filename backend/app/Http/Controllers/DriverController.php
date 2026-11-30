@@ -385,6 +385,7 @@ class DriverController extends Controller
 
         $driverName = $driver->user?->full_name ?: 'Driver';
         AppNotification::notify('driver', 'Driver Updated', "Driver {$driverName} profile was updated.", '/drivers');
+        \App\Services\SystemRuleEvaluator::resetThrottle();
 
         return $driver->fresh()->load('user');
     }

@@ -7,6 +7,10 @@ import Pagination from '../components/Pagination';
 import TableSkeleton from '../components/TableSkeleton';
 import PrintableIncidentModal from '../components/driver/PrintableIncidentModal';
 import InspectionActivitiesSection from '../components/delivery/InspectionActivitiesSection';
+import {
+  VehiclePermitsSection,
+  OWNERSHIP_TYPES,
+} from '../components/vehicles/VehicleCompliancePanel';
 import reverb from '../utils/reverb';
 import {
   validatePlateNumber,
@@ -84,8 +88,12 @@ function vehicleCode(id) {
 
 function formatVehicleName(vehicle) {
   if (!vehicle) return '—';
+  const customName = (vehicle.vehicle_name || '').trim();
   const brand = (vehicle.brand || '').trim();
   const model = (vehicle.model || '').trim();
+  if (customName) {
+    return customName;
+  }
   if (brand && model) {
     if (model.toLowerCase().startsWith(brand.toLowerCase())) {
       return model;
@@ -216,7 +224,9 @@ function isColorDark(hex) {
 }
 
 const EMPTY_FORM = {
+  vehicle_name: '',
   model: '',
+  trim_type: '',
   brand: '',
   year_model: '',
   plate_number: '',
@@ -237,21 +247,33 @@ const EMPTY_FORM = {
   registration_valid_until: '',
   status: 'available',
   condition: 'Good',
+  // Ownership Documentation (Objective 2)
+  ownership_type: 'Company-Owned',
+  registered_owner_name: '',
+  acquisition_date: '',
   last_maintenance_date: '',
   next_maintenance_date: '',
-  // Insurance Information (Screenshot 2)
+  // Primary Insurance Information (TPL / Comprehensive)
   insurance_provider: '',
   insurance_policy_number: '',
-  insurance_coverage_type: 'Comprehensive',
+  insurance_coverage_type: 'Comprehensive + TPL (CTPL)',
   insurance_valid_from: '',
   insurance_valid_until: '',
-  // Registration Info (Screenshot 2)
+  // PTO & PPA Trucking Permits (Objective 1)
+  pto_permit_number: '',
+  pto_issued_date: '',
+  pto_expiry_date: '',
+  ppa_permit_number: '',
+  ppa_issued_date: '',
+  ppa_expiry_date: '',
+  // Registration Info
   or_number: '',
   cr_number: '',
   registration_date: '',
   expiration_date: '',
   // Emission Information
   emission_date: '',
+  emission_expiry_date: '',
 };
 
 function VehiclesPage() {
@@ -289,16 +311,22 @@ function VehiclesPage() {
   const [vehiclePhotoPreview, setVehiclePhotoPreview] = useState(null);
   const vehicleFileInputRef = useRef(null);
 
-  // Document requirement files (Screenshot 2)
+  // Document requirement files (OR, CR, Insurance, Emission, Ownership, PTO, PPA)
   const [orFile, setOrFile] = useState(null);
   const [crFile, setCrFile] = useState(null);
   const [insuranceFile, setInsuranceFile] = useState(null);
   const [emissionFile, setEmissionFile] = useState(null);
+  const [ownershipFile, setOwnershipFile] = useState(null);
+  const [ptoFile, setPtoFile] = useState(null);
+  const [ppaFile, setPpaFile] = useState(null);
 
   const orFileInputRef = useRef(null);
   const crFileInputRef = useRef(null);
   const insuranceFileInputRef = useRef(null);
   const emissionFileInputRef = useRef(null);
+  const ownershipFileInputRef = useRef(null);
+  const ptoFileInputRef = useRef(null);
+  const ppaFileInputRef = useRef(null);
 
   // Document Viewer / Missing File Modal
   const [docModal, setDocModal] = useState(null);
@@ -625,7 +653,11 @@ function VehiclesPage() {
     let list = [...listedVehicles];
     if (search.trim()) {
       const term = search.toLowerCase();
-      list = list.filter((v) => `${v.model || ''} ${v.plate_number || ''} ${v.brand || ''}`.toLowerCase().includes(term));
+      list = list.filter((v) =>
+        `${v.vehicle_name || ''} ${v.model || ''} ${v.trim_type || ''} ${v.plate_number || ''} ${v.brand || ''} ${v.chassis_number || ''} ${v.pto_permit_number || ''} ${v.ppa_permit_number || ''} ${v.tpl_policy_number || ''}`
+          .toLowerCase()
+          .includes(term)
+      );
     }
     if (statusFilter !== 'all') {
       list = list.filter((v) => v.status === statusFilter);
@@ -741,6 +773,9 @@ function VehiclesPage() {
         });
       }
     }
+    if (docType === 'ownership') setOwnershipFile(file);
+    if (docType === 'pto') setPtoFile(file);
+    if (docType === 'ppa') setPpaFile(file);
     setFormError('');
   };
 
@@ -770,6 +805,9 @@ function VehiclesPage() {
     setCrFile(null);
     setInsuranceFile(null);
     setEmissionFile(null);
+    setOwnershipFile(null);
+    setPtoFile(null);
+    setPpaFile(null);
     setFormError('');
     setFormErrors({});
     setShowFormModal(true);
@@ -778,7 +816,9 @@ function VehiclesPage() {
   const openEditModal = (vehicle) => {
     setEditingVehicle(vehicle);
     setForm({
+      vehicle_name: vehicle.vehicle_name || '',
       model: vehicle.model || '',
+      trim_type: vehicle.trim_type || '',
       brand: vehicle.brand || '',
       year_model: vehicle.year_model != null ? String(vehicle.year_model) : '',
       plate_number: vehicle.plate_number || '',
@@ -796,24 +836,35 @@ function VehiclesPage() {
       passenger_capacity: vehicle.passenger_capacity != null ? vehicle.passenger_capacity : '',
       odometer_reading: vehicle.odometer_reading || '',
       registration_valid_from: vehicle.registration_valid_from || '',
-      registration_valid_until: vehicle.registration_valid_until || '',
+      registration_valid_until: vehicle.registration_valid_until || vehicle.expiration_date || '',
       status: vehicle.status || 'available',
       condition: vehicle.condition || 'Good',
+      ownership_type: vehicle.ownership_type || 'Company-Owned',
+      registered_owner_name: vehicle.registered_owner_name || '',
+      acquisition_date: vehicle.acquisition_date || '',
       last_maintenance_date: vehicle.last_maintenance_date || '',
       next_maintenance_date: vehicle.next_maintenance_date || '',
-      // Insurance
+      // Primary Insurance (TPL / Comprehensive)
       insurance_provider: vehicle.insurance_provider || '',
       insurance_policy_number: vehicle.insurance_policy_number || '',
-      insurance_coverage_type: vehicle.insurance_coverage_type || 'Comprehensive',
+      insurance_coverage_type: vehicle.insurance_coverage_type || 'Comprehensive + TPL (CTPL)',
       insurance_valid_from: vehicle.insurance_valid_from || '',
       insurance_valid_until: vehicle.insurance_valid_until || '',
+      // PTO & PPA Trucking Permits
+      pto_permit_number: vehicle.pto_permit_number || '',
+      pto_issued_date: vehicle.pto_issued_date || '',
+      pto_expiry_date: vehicle.pto_expiry_date || '',
+      ppa_permit_number: vehicle.ppa_permit_number || '',
+      ppa_issued_date: vehicle.ppa_issued_date || '',
+      ppa_expiry_date: vehicle.ppa_expiry_date || '',
       // Registration Info
       or_number: vehicle.or_number || '',
       cr_number: vehicle.cr_number || '',
       registration_date: vehicle.registration_date || '',
-      expiration_date: vehicle.expiration_date || '',
+      expiration_date: vehicle.expiration_date || vehicle.registration_valid_until || '',
       // Emission
       emission_date: vehicle.emission_date || '',
+      emission_expiry_date: vehicle.emission_expiry_date || '',
     });
     setVehiclePhotoFile(null);
     setVehiclePhotoPreview(vehicle.photo_url || null);
@@ -821,6 +872,9 @@ function VehiclesPage() {
     setCrFile(null);
     setInsuranceFile(null);
     setEmissionFile(null);
+    setOwnershipFile(null);
+    setPtoFile(null);
+    setPpaFile(null);
     setFormError('');
     setFormErrors({});
     setShowFormModal(true);
@@ -921,10 +975,19 @@ function VehiclesPage() {
     }
     if (!form.insurance_valid_until) {
       errors.insurance_valid_until = 'Valid Until date is required';
-    } else if (!isStrictlyFutureDate(form.insurance_valid_until)) {
+    } else if (!editingVehicle && !isStrictlyFutureDate(form.insurance_valid_until)) {
       errors.insurance_valid_until = 'Valid Until must be strictly after today (tomorrow onward)';
     } else if (form.insurance_valid_from && !validateDateSequence(form.insurance_valid_from, form.insurance_valid_until)) {
       errors.insurance_valid_until = 'Valid Until must be on or after Valid From date';
+    }
+    if (form.pto_issued_date && form.pto_expiry_date && !validateDateSequence(form.pto_issued_date, form.pto_expiry_date)) {
+      errors.pto_expiry_date = 'PTO Expiry Date must be on or after Issue Date';
+    }
+    if (form.ppa_issued_date && form.ppa_expiry_date && !validateDateSequence(form.ppa_issued_date, form.ppa_expiry_date)) {
+      errors.ppa_expiry_date = 'PPA Expiry Date must be on or after Issue Date';
+    }
+    if (form.registration_date && form.expiration_date && !validateDateSequence(form.registration_date, form.expiration_date)) {
+      errors.expiration_date = 'Registration Expiration Date must be on or after Registration Date';
     }
 
     // Section 4: Registration Info
@@ -972,7 +1035,17 @@ function VehiclesPage() {
     setFormErrors({});
     try {
       const formData = new FormData();
+      if (form.vehicle_name !== '' && form.vehicle_name != null) {
+        formData.append('vehicle_name', form.vehicle_name.trim());
+      } else if (editingVehicle) {
+        formData.append('vehicle_name', '');
+      }
       formData.append('model', form.model);
+      if (form.trim_type !== '' && form.trim_type != null) {
+        formData.append('trim_type', form.trim_type.trim());
+      } else if (editingVehicle) {
+        formData.append('trim_type', '');
+      }
       if (form.brand) formData.append('brand', form.brand);
       if (form.year_model !== '' && form.year_model != null) {
         formData.append('year_model', String(form.year_model).trim());
@@ -1005,20 +1078,43 @@ function VehiclesPage() {
       if (form.last_maintenance_date) formData.append('last_maintenance_date', form.last_maintenance_date);
       if (form.next_maintenance_date) formData.append('next_maintenance_date', form.next_maintenance_date);
 
-      // Insurance fields
+      // Ownership Documentation (Objective 2)
+      if (form.ownership_type) formData.append('ownership_type', form.ownership_type);
+      if (form.registered_owner_name !== '' && form.registered_owner_name != null) {
+        formData.append('registered_owner_name', form.registered_owner_name.trim());
+      } else if (editingVehicle) {
+        formData.append('registered_owner_name', '');
+      }
+      if (form.acquisition_date) formData.append('acquisition_date', form.acquisition_date);
+
+      // Primary Insurance fields (TPL / Comprehensive)
       if (form.insurance_provider) formData.append('insurance_provider', form.insurance_provider);
       if (form.insurance_policy_number) formData.append('insurance_policy_number', form.insurance_policy_number);
       if (form.insurance_coverage_type) formData.append('insurance_coverage_type', form.insurance_coverage_type);
       if (form.insurance_valid_from) formData.append('insurance_valid_from', form.insurance_valid_from);
       if (form.insurance_valid_until) formData.append('insurance_valid_until', form.insurance_valid_until);
 
-      // Registration fields
+      // PTO & PPA Permits (Objective 1)
+      if (form.pto_permit_number) formData.append('pto_permit_number', form.pto_permit_number);
+      if (form.pto_issued_date) formData.append('pto_issued_date', form.pto_issued_date);
+      if (form.pto_expiry_date) formData.append('pto_expiry_date', form.pto_expiry_date);
+      if (form.ppa_permit_number) formData.append('ppa_permit_number', form.ppa_permit_number);
+      if (form.ppa_issued_date) formData.append('ppa_issued_date', form.ppa_issued_date);
+      if (form.ppa_expiry_date) formData.append('ppa_expiry_date', form.ppa_expiry_date);
+
+      // Registration fields (BUG FIX: send expiration_date & registration_valid_until!)
       if (form.or_number) formData.append('or_number', form.or_number);
       if (form.cr_number) formData.append('cr_number', form.cr_number);
       if (form.registration_date) formData.append('registration_date', form.registration_date);
+      const regExp = form.expiration_date || form.registration_valid_until;
+      if (regExp) {
+        formData.append('expiration_date', regExp);
+        formData.append('registration_valid_until', regExp);
+      }
 
-      // Emission date
+      // Emission dates
       if (form.emission_date) formData.append('emission_date', form.emission_date);
+      if (form.emission_expiry_date) formData.append('emission_expiry_date', form.emission_expiry_date);
 
       // Document Files
       if (vehiclePhotoFile) formData.append('photo', vehiclePhotoFile);
@@ -1026,6 +1122,9 @@ function VehiclesPage() {
       if (crFile) formData.append('certificate_of_registration_file', crFile);
       if (insuranceFile) formData.append('insurance_policy_file', insuranceFile);
       if (emissionFile) formData.append('emission_certificate_file', emissionFile);
+      if (ownershipFile) formData.append('ownership_document_file', ownershipFile);
+      if (ptoFile) formData.append('pto_document_file', ptoFile);
+      if (ppaFile) formData.append('ppa_document_file', ppaFile);
 
       if (editingVehicle) {
         await api.post(`/vehicles/${editingVehicle.vehicle_id}?_method=PUT`, formData, {
@@ -1287,17 +1386,13 @@ function VehiclesPage() {
             </div>
 
             <div
-              className={`stat-card${view === 'archives' ? ' active' : ''}`}
+              className={`stat-card${statusFilter === 'broken' ? ' active' : ''}`}
               style={{ cursor: 'pointer' }}
               onClick={() => {
-                if (view === 'archives') {
-                  setView('list');
-                } else {
-                  setView('archives');
-                  setStatusFilter('all');
-                }
+                if (view !== 'list') setView('list');
+                setStatusFilter((prev) => (prev === 'broken' ? 'all' : 'broken'));
               }}
-              title="Click to view Decommissioned / Archived vehicles"
+              title="Click to filter Broken / Out of Service vehicles"
             >
               <div className="vehicle-stat-badge red">{stats.broken}</div>
               <span className="vehicle-stat-label">Broken<br /><small>Out of Service</small></span>
@@ -1306,6 +1401,183 @@ function VehiclesPage() {
 
           {view === 'list' && (
             <div className="content-section vehicles-section">
+              {/* Automated Vehicle Decommission Recommendation Banner */}
+              {(() => {
+                const decommCandidates = listedVehicles.filter((v) => v.maintenance_health?.recommend_decommission);
+                if (decommCandidates.length === 0) return null;
+                return (
+                  <div
+                    style={{
+                      background: '#FEF2F2',
+                      border: '1.5px solid #FCA5A5',
+                      borderRadius: 12,
+                      padding: '14px 16px',
+                      marginBottom: 14,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#991B1B', fontWeight: 800, fontSize: 14 }}>
+                        <i className="fas fa-exclamation-triangle" style={{ fontSize: 16 }}></i>
+                        <span>Decommission Recommended ({decommCandidates.length} {decommCandidates.length === 1 ? 'Vehicle' : 'Vehicles'} Exceeded Maintenance / Breakdown Thresholds)</span>
+                      </div>
+                      <span style={{ fontSize: 11.5, color: '#B91C1C', fontWeight: 600 }}>
+                        High maintenance spend or recurring breakdowns detected
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {decommCandidates.map((v) => {
+                        const mh = v.maintenance_health || {};
+                        const canDecommNow = v.status === 'available' || v.status === 'broken';
+                        return (
+                          <div
+                            key={v.vehicle_id}
+                            style={{
+                              background: '#FFFFFF',
+                              border: '1px solid #FECACA',
+                              borderRadius: 8,
+                              padding: '10px 12px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 10,
+                            }}
+                          >
+                            <div style={{ flex: 1, minWidth: 240 }}>
+                              <div style={{ fontWeight: 800, fontSize: 13.5, color: '#0F172A' }}>
+                                {formatVehicleName(v)} <span style={{ color: '#DC2626' }}>({v.plate_number})</span>
+                              </div>
+                              <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                                <strong>{mh.maintenance_count || 0}</strong> maintenance logs •{' '}
+                                <strong style={{ color: '#DC2626' }}>₱{Number(mh.total_maintenance_spend || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</strong> total spend •{' '}
+                                <strong>{mh.breakdown_count || 0}</strong> breakdown incidents
+                              </div>
+                              {Array.isArray(mh.decommission_reasons) && mh.decommission_reasons.length > 0 && (
+                                <div style={{ fontSize: 11.5, color: '#991B1B', marginTop: 3 }}>
+                                  {mh.decommission_reasons.join(' • ')}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                              <button
+                                type="button"
+                                onClick={() => openVehicleDetails(v)}
+                                style={{
+                                  padding: '6px 12px',
+                                  borderRadius: 6,
+                                  border: '1px solid #CBD5E1',
+                                  background: '#F8FAFC',
+                                  color: '#334155',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                View History
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canDecommNow}
+                                onClick={(e) => canDecommNow && openDecommissionModal(v, e)}
+                                title={canDecommNow ? 'Decommission this vehicle' : 'Finish active trip/maintenance first before decommissioning'}
+                                style={{
+                                  padding: '6px 12px',
+                                  borderRadius: 6,
+                                  border: 'none',
+                                  background: canDecommNow ? '#DC2626' : '#FCA5A5',
+                                  color: '#FFFFFF',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: canDecommNow ? 'pointer' : 'not-allowed',
+                                }}
+                              >
+                                <i className="fas fa-ban" style={{ marginRight: 5 }}></i>
+                                Decommission Vehicle
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Automated Vehicle Insurance & Registration Expiry Reminder Banner */}
+              {(() => {
+                const expiryItems = [];
+                listedVehicles.forEach((v) => {
+                  (v.compliance_alerts || []).forEach((al) => {
+                    expiryItems.push({ vehicle: v, ...al });
+                  });
+                });
+                if (expiryItems.length === 0) return null;
+                expiryItems.sort((a, b) => a.days_remaining - b.days_remaining);
+                return (
+                  <div
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1.5px solid #FCD34D',
+                      borderRadius: 12,
+                      padding: '12px 16px',
+                      marginBottom: 14,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400E', fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>
+                      <i className="fas fa-calendar-times" style={{ fontSize: 15 }}></i>
+                      <span>Vehicle Document Expiry Alerts ({expiryItems.length} Upcoming / Expired)</span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {expiryItems.map((item, idx) => {
+                        const isExpired = item.window === 'expired';
+                        const isOneWeek = item.window === 'one_week';
+                        const tag = isExpired
+                          ? 'EXPIRED'
+                          : isOneWeek
+                            ? `1-WEEK REMINDER (${item.days_remaining}d left)`
+                            : `1-MONTH REMINDER (${item.days_remaining}d left)`;
+                        return (
+                          <button
+                            key={`${item.vehicle.vehicle_id}-${item.key}-${idx}`}
+                            type="button"
+                            onClick={() => openVehicleDetails(item.vehicle)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 10px',
+                              borderRadius: 8,
+                              border: `1px solid ${isExpired || isOneWeek ? '#FCA5A5' : '#FDE68A'}`,
+                              background: isExpired || isOneWeek ? '#FEF2F2' : '#FFFFFF',
+                              color: isExpired || isOneWeek ? '#991B1B' : '#92400E',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 800,
+                                padding: '2px 6px',
+                                borderRadius: 4,
+                                background: isExpired ? '#991B1B' : isOneWeek ? '#DC2626' : '#D97706',
+                                color: '#FFFFFF',
+                              }}
+                            >
+                              {tag}
+                            </span>
+                            <strong>{item.vehicle.plate_number}</strong>
+                            <span>{item.document_label} ({formatDate(item.expiry_date)})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="vehicles-toolbar" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, margin: '16px 0' }}>
                 <div className="vehicles-toolbar-left" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <div className="search-bar">
@@ -1414,10 +1686,60 @@ function VehiclesPage() {
                                   <i className="fas fa-triangle-exclamation"></i> Accident Reported — Schedule Maintenance ASAP
                                 </span>
                               )}
+                              {vehicle.maintenance_health?.recommend_decommission && (
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#991b1b',
+                                    background: '#fef2f2',
+                                    border: '1px solid #f87171',
+                                    padding: '3px 7px',
+                                    borderRadius: 5,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    whiteSpace: 'nowrap',
+                                    width: 'fit-content',
+                                  }}
+                                  title={(vehicle.maintenance_health.decommission_reasons || []).join(' • ')}
+                                >
+                                  <i className="fas fa-ban"></i> Decommission Prompt ({vehicle.maintenance_health.maintenance_count} logs / ₱{Number(vehicle.maintenance_health.total_maintenance_spend || 0).toLocaleString('en-PH')})
+                                </span>
+                              )}
+                              {(vehicle.compliance_alerts || []).slice(0, 1).map((al) => (
+                                <span
+                                  key={al.key}
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: al.window === 'one_month' ? '#92400e' : '#991b1b',
+                                    background: al.window === 'one_month' ? '#fef3c7' : '#fee2e2',
+                                    border: `1px solid ${al.window === 'one_month' ? '#fcd34d' : '#fca5a5'}`,
+                                    padding: '3px 7px',
+                                    borderRadius: 5,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    whiteSpace: 'nowrap',
+                                    width: 'fit-content',
+                                  }}
+                                >
+                                  <i className="fas fa-calendar-times"></i>
+                                  {al.document_label}: {al.days_remaining <= 0 ? 'EXPIRED' : `${al.days_remaining}d left`}
+                                </span>
+                              ))}
                             </div>
                           </td>
                           <td style={{ fontSize: 14, fontWeight: 500, color: '#334155' }}>{vehicle.condition || '—'}</td>
-                          <td style={{ fontSize: 14, fontWeight: 500, color: '#334155' }}>{formatDate(vehicle.last_maintenance_date)}</td>
+                          <td style={{ fontSize: 14, fontWeight: 500, color: '#334155' }}>
+                            <div>{formatDate(vehicle.last_maintenance_date)}</div>
+                            {vehicle.maintenance_health && (
+                              <div style={{ fontSize: 11.5, color: vehicle.maintenance_health.recommend_decommission ? '#dc2626' : '#64748b', fontWeight: 600, marginTop: 2 }}>
+                                {vehicle.maintenance_health.maintenance_count} {vehicle.maintenance_health.maintenance_count === 1 ? 'service' : 'services'} • ₱{Number(vehicle.maintenance_health.total_maintenance_spend || 0).toLocaleString('en-PH')}
+                              </div>
+                            )}
+                          </td>
                           <td className="action-cell" onClick={(e) => e.stopPropagation()}>
                             {(() => {
                               const isAvailable = vehicle.status === 'available';
@@ -1426,7 +1748,7 @@ function VehiclesPage() {
                               const isWaitingParts = vehicle.status === 'waiting_part_confirmation';
                               const isMaintenance = vehicle.status === 'maintenance' || isWaitingParts;
                               const canSchedule = isAvailable || isBroken;
-                              const canDecommission = isAvailable;
+                              const canDecommission = isAvailable || isBroken;
                               const canEdit = isAvailable;
 
                               return (
@@ -1474,8 +1796,10 @@ function VehiclesPage() {
                                     title={
                                       isInUse
                                         ? 'Cannot decommission vehicle: currently in use on a trip.'
-                                        : !isAvailable
-                                        ? 'Only available vehicles can be decommissioned.'
+                                        : isMaintenance
+                                        ? 'Cannot decommission vehicle while under maintenance.'
+                                        : !canDecommission
+                                        ? 'Only available or broken vehicles can be decommissioned.'
                                         : 'Decommission Vehicle'
                                     }
                                     style={{
@@ -2605,7 +2929,7 @@ function VehiclesPage() {
                     const isWaitingParts = selectedVehicle.status === 'waiting_part_confirmation';
                     const isMaintenance = selectedVehicle.status === 'maintenance' || isWaitingParts;
                     const canSchedule = isAvailable || isBroken;
-                    const canDecommission = isAvailable;
+                    const canDecommission = isAvailable || isBroken;
                     const canEdit = isAvailable;
 
                     return (
@@ -2691,9 +3015,7 @@ function VehiclesPage() {
                               ? 'Cannot decommission vehicle while active in delivery.'
                               : isMaintenance
                               ? 'Cannot decommission vehicle while under maintenance.'
-                              : isBroken
-                              ? 'Vehicle must be repaired or inspected before decommissioning.'
-                              : !isAvailable
+                              : !canDecommission
                               ? 'Vehicle cannot be decommissioned in current status.'
                               : 'Decommission Vehicle'
                           }
@@ -2725,19 +3047,22 @@ function VehiclesPage() {
                 {/* Card 2: Vehicle Specs */}
                 <div style={{ background: '#f8fafc', padding: 16, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                   <h4 style={{ margin: '0 0 10px', color: '#1e293b', fontSize: 14, fontWeight: 700, borderBottom: '1px solid #cbd5e1', paddingBottom: 6 }}>
-                    Vehicle Specs
+                    Vehicle Specifications
                   </h4>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Vehicle Name:</strong> {selectedVehicle.vehicle_name || formatVehicleName(selectedVehicle)}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Make / Brand:</strong> {selectedVehicle.brand || '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Model:</strong> {selectedVehicle.model || '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Trim Type:</strong> {selectedVehicle.trim_type || '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Truck Year Model:</strong> {selectedVehicle.year_model || '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Body Style / Type:</strong> {selectedVehicle.body_type || '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Vehicle Type:</strong> {selectedVehicle.vehicle_type || '—'}</p>
-                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Model Year:</strong> {selectedVehicle.year_model || '—'}</p>
-                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Body Type:</strong> {selectedVehicle.body_type || '—'}</p>
-                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Classification:</strong> {selectedVehicle.classification || '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Vehicle Category:</strong> {selectedVehicle.vehicle_category || '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Classification:</strong> {selectedVehicle.classification || '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Piston Displacement:</strong> {selectedVehicle.piston_displacement ? `${Number(selectedVehicle.piston_displacement).toLocaleString()} cc` : '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Engine No.:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{selectedVehicle.engine_number || '—'}</span></p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Chassis No.:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{selectedVehicle.chassis_number || '—'}</span></p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Fuel Type:</strong> <span style={{ textTransform: 'capitalize' }}>{selectedVehicle.fuel_type || 'diesel'}</span></p>
-                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Gross Weight:</strong> {selectedVehicle.gross_weight ? `${selectedVehicle.gross_weight} kg` : '—'}</p>
-                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Net Weight:</strong> {selectedVehicle.net_weight ? `${selectedVehicle.net_weight} kg` : '—'}</p>
+                  <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Gross / Net Weight:</strong> {selectedVehicle.gross_weight ? `${selectedVehicle.gross_weight} kg` : '—'} / {selectedVehicle.net_weight ? `${selectedVehicle.net_weight} kg` : '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13 }}><strong>Passenger Capacity:</strong> {selectedVehicle.passenger_capacity ? `${selectedVehicle.passenger_capacity} pax` : '—'}</p>
                   <p style={{ margin: '6px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <strong>Color:</strong>
@@ -2846,7 +3171,7 @@ function VehiclesPage() {
                     <div style={{ background: '#f8fafc', padding: 18, borderRadius: 10, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                       <div>
                         <h4 style={{ margin: '0 0 14px', color: '#c53030', fontSize: 16, fontWeight: 700, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
-                          Insurance Information
+                          Insurance Information (TPL / Comprehensive)
                         </h4>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -2914,6 +3239,10 @@ function VehiclesPage() {
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                             <span style={{ fontWeight: 600, color: '#1e293b' }}>Registration Date</span>
                             <span style={{ color: '#64748b' }}>{formatDate(dv.registration_date || dv.registration_valid_from)}</span>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ fontWeight: 600, color: '#1e293b' }}>Renewal / Expiry</span>
+                            <span style={{ color: '#64748b', fontWeight: 600 }}>{formatDate(dv.expiration_date || dv.registration_valid_until)}</span>
                           </div>
                         </div>
                       </div>
@@ -3046,6 +3375,12 @@ function VehiclesPage() {
                   </div>
                 );
               })()}
+
+              {/* Ownership Documentation & PTO / PPA Permits */}
+              <VehiclePermitsSection
+                vehicle={vehicleDetailsData || selectedVehicle}
+                onViewDoc={handleViewDocFile}
+              />
 
               {/* Maintenance History Table Section */}
               <div>
@@ -3230,6 +3565,31 @@ function VehiclesPage() {
                   </h4>
                   <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginBottom: 14 }}>
                     <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Vehicle Name (Fleet Unit Name)</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. HJY Hauler 01 / Wing Van Alpha"
+                        value={form.vehicle_name || ''}
+                        onChange={(e) => handleFormFieldChange('vehicle_name', e.target.value)}
+                        style={getFieldStyle('vehicle_name')}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.brand ? '#dc2626' : '#334155', marginBottom: 4 }}>Make / Brand <span style={{ color: '#dc2626' }}>*</span></label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Mitsubishi Fuso / Isuzu / Hino"
+                        value={form.brand}
+                        onChange={(e) => handleFormFieldChange('brand', formatNameInput(e.target.value))}
+                        style={getFieldStyle('brand')}
+                      />
+                      {formErrors.brand && (
+                        <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.brand}
+                        </span>
+                      )}
+                    </div>
+                    <div className="form-group">
                       <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.model ? '#dc2626' : '#334155', marginBottom: 4 }}>Vehicle Model <span style={{ color: '#dc2626' }}>*</span></label>
                       <input
                         type="text"
@@ -3245,22 +3605,17 @@ function VehiclesPage() {
                       )}
                     </div>
                     <div className="form-group">
-                      <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.brand ? '#dc2626' : '#334155', marginBottom: 4 }}>Brand / Make <span style={{ color: '#dc2626' }}>*</span></label>
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Trim Type / Variant</label>
                       <input
                         type="text"
-                        placeholder="e.g. Mitsubishi Fuso / Isuzu / Hino"
-                        value={form.brand}
-                        onChange={(e) => handleFormFieldChange('brand', formatNameInput(e.target.value))}
-                        style={getFieldStyle('brand')}
+                        placeholder="e.g. Heavy-Duty 6x4 / Sleeper Cab / Standard"
+                        value={form.trim_type || ''}
+                        onChange={(e) => handleFormFieldChange('trim_type', e.target.value)}
+                        style={getFieldStyle('trim_type')}
                       />
-                      {formErrors.brand && (
-                        <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.brand}
-                        </span>
-                      )}
                     </div>
                     <div className="form-group">
-                      <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.year_model ? '#dc2626' : '#334155', marginBottom: 4 }}>Model Year</label>
+                      <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.year_model ? '#dc2626' : '#334155', marginBottom: 4 }}>Truck Year Model</label>
                       <input
                         type="number"
                         min={1901}
@@ -3538,7 +3893,7 @@ function VehiclesPage() {
                           </datalist>
                         </div>
                         <div className="form-group">
-                          <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Body Type</label>
+                          <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Body Style / Type</label>
                           <select
                             value={form.body_type}
                             onChange={(e) => handleFormFieldChange('body_type', e.target.value)}
@@ -3735,7 +4090,7 @@ function VehiclesPage() {
                 {/* Section 3: Insurance Information */}
                 <div style={{ background: '#f8fafc', padding: '18px 20px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                   <h4 style={{ margin: '0 0 14px', color: '#b91c1c', fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
-                    <i className="fas fa-shield-alt"></i> Insurance Information
+                    <i className="fas fa-shield-alt"></i> Insurance Information (TPL / Comprehensive)
                   </h4>
                   <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginBottom: 14 }}>
                     <div className="form-group">
@@ -3791,8 +4146,9 @@ function VehiclesPage() {
                         onChange={(e) => handleFormFieldChange('insurance_coverage_type', e.target.value)}
                         style={getFieldStyle('insurance_coverage_type')}
                       >
+                        <option value="Comprehensive + TPL (CTPL)">Comprehensive + TPL (CTPL)</option>
+                        <option value="Third-Party Liability (TPL)">Third-Party Liability (TPL / CTPL)</option>
                         <option value="Comprehensive">Comprehensive</option>
-                        <option value="Third-Party Liability (TPL)">Third-Party Liability (TPL)</option>
                         <option value="Acts of Nature">Acts of Nature</option>
                         <option value="Collision & Damage">Collision &amp; Damage</option>
                       </select>
@@ -3823,7 +4179,7 @@ function VehiclesPage() {
                       <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.insurance_valid_until ? '#dc2626' : '#334155', marginBottom: 4 }}>Valid Until <span style={{ color: '#dc2626' }}>*</span></label>
                       <input
                         type="date"
-                        min={[getTomorrowIso(), form.insurance_valid_from].filter(Boolean).sort().pop()}
+                        min={!editingVehicle ? [getTomorrowIso(), form.insurance_valid_from].filter(Boolean).sort().pop() : (form.insurance_valid_from || undefined)}
                         value={form.insurance_valid_until || ''}
                         onChange={(e) => handleFormFieldChange('insurance_valid_until', e.target.value)}
                         style={getFieldStyle('insurance_valid_until')}
@@ -3922,6 +4278,23 @@ function VehiclesPage() {
                       {formErrors.registration_date && (
                         <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                           <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.registration_date}
+                        </span>
+                      )}
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: formErrors.expiration_date ? '#dc2626' : '#334155', marginBottom: 4 }}>Registration Expiration / Renewal Date</label>
+                      <input
+                        type="date"
+                        value={form.expiration_date || form.registration_valid_until || ''}
+                        onChange={(e) => {
+                          handleFormFieldChange('expiration_date', e.target.value);
+                          setForm((prev) => ({ ...prev, registration_valid_until: e.target.value }));
+                        }}
+                        style={getFieldStyle('expiration_date')}
+                      />
+                      {formErrors.expiration_date && (
+                        <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.expiration_date}
                         </span>
                       )}
                     </div>
@@ -4211,19 +4584,33 @@ function VehiclesPage() {
                           </button>
                         )}
                       </div>
-                      <div style={{ marginBottom: 8 }}>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: formErrors.emission_date ? '#dc2626' : '#475569', marginBottom: 4 }}>
-                          Emission Test Date <span style={{ color: '#dc2626' }}>*</span>
-                        </label>
-                        <input
-                          type="date"
-                          value={form.emission_date || ''}
-                          onChange={(e) => handleFormFieldChange('emission_date', e.target.value)}
-                          style={getFieldStyle('emission_date', { width: '100%', padding: '7px 10px', fontSize: 12 })}
-                          title="Emission Test Date"
-                        />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: formErrors.emission_date ? '#dc2626' : '#475569', marginBottom: 4 }}>
+                            Emission Test Date <span style={{ color: '#dc2626' }}>*</span>
+                          </label>
+                          <input
+                            type="date"
+                            value={form.emission_date || ''}
+                            onChange={(e) => handleFormFieldChange('emission_date', e.target.value)}
+                            style={getFieldStyle('emission_date', { width: '100%', padding: '7px 8px', fontSize: 12 })}
+                            title="Emission Test Date"
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                            Emission Expiry Date
+                          </label>
+                          <input
+                            type="date"
+                            value={form.emission_expiry_date || ''}
+                            onChange={(e) => handleFormFieldChange('emission_expiry_date', e.target.value)}
+                            style={getFieldStyle('emission_expiry_date', { width: '100%', padding: '7px 8px', fontSize: 12 })}
+                            title="Emission Certificate Expiry Date"
+                          />
+                        </div>
                         {formErrors.emission_date && (
-                          <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ gridColumn: '1 / -1', fontSize: 11, color: '#dc2626', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
                             <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.emission_date}
                           </span>
                         )}
@@ -4279,6 +4666,157 @@ function VehiclesPage() {
                           <i className="fas fa-exclamation-circle" style={{ fontSize: 10 }}></i> {formErrors.emissionFile}
                         </span>
                       )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 6: Truck Ownership Documentation (Objective 2) */}
+                <div style={{ background: '#f8fafc', padding: '18px 20px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                  <h4 style={{ margin: '0 0 14px', color: '#b91c1c', fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
+                    <i className="fas fa-file-signature"></i> Truck Ownership Documentation
+                  </h4>
+                  <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginBottom: 12 }}>
+                    <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Ownership Type</label>
+                      <select
+                        value={form.ownership_type || 'Company-Owned'}
+                        onChange={(e) => handleFormFieldChange('ownership_type', e.target.value)}
+                        style={getFieldStyle('ownership_type')}
+                      >
+                        {OWNERSHIP_TYPES.map((t) => (
+                          <option key={t} value={t}>{t}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Registered Owner Name</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. HJY Trucking Services Inc."
+                        value={form.registered_owner_name || ''}
+                        onChange={(e) => handleFormFieldChange('registered_owner_name', e.target.value)}
+                        style={getFieldStyle('registered_owner_name')}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginBottom: 4 }}>Acquisition Date</label>
+                      <input
+                        type="date"
+                        value={form.acquisition_date || ''}
+                        onChange={(e) => handleFormFieldChange('acquisition_date', e.target.value)}
+                        style={getFieldStyle('acquisition_date')}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <label style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>Ownership Deed / Proof File</label>
+                        {editingVehicle?.ownership_document_url && !ownershipFile && (
+                          <button
+                            type="button"
+                            onClick={() => handleViewDocFile('Ownership Documentation', editingVehicle.ownership_document_url, editingVehicle)}
+                            style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                          >
+                            View File
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="file"
+                        ref={ownershipFileInputRef}
+                        accept="image/jpeg,image/png,image/jpg,image/webp,application/pdf"
+                        style={{ display: 'none' }}
+                        onChange={(e) => handleDocFileSelect(e.target.files?.[0], 'ownership')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => ownershipFileInputRef.current?.click()}
+                        style={{ width: '100%', padding: '8px 10px', border: '1.5px dashed #cbd5e1', borderRadius: 6, background: ownershipFile ? '#f0fdf4' : '#fff', color: ownershipFile ? '#166534' : '#475569', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        <i className={ownershipFile ? 'fas fa-check-circle' : 'fas fa-cloud-upload-alt'} style={{ marginRight: 6 }}></i>
+                        {ownershipFile ? ownershipFile.name : editingVehicle?.ownership_document_url ? 'Replace Ownership File' : 'Upload Deed / Lease / Title'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 7: Trucking Permits — PTO & PPA (Objective 1) */}
+                <div style={{ background: '#f8fafc', padding: '18px 20px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
+                    <h4 style={{ margin: 0, color: '#b91c1c', fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <i className="fas fa-stamp"></i> Trucking Permits (PTO &amp; PPA)
+                    </h4>
+                    <span style={{ fontSize: 11, color: '#64748b' }}>Auto-notifies 1 month &amp; 1 week before expiry</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
+                    {/* PTO Permit Card */}
+                    <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: 14 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>PTO Permit (Permit to Operate)</span>
+                        {editingVehicle?.pto_document_url && !ptoFile && (
+                          <button type="button" onClick={() => handleViewDocFile('PTO Permit', editingVehicle.pto_document_url, editingVehicle)} style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>View</button>
+                        )}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
+                        <input
+                          type="text"
+                          placeholder="PTO Permit Number (e.g. PTO-2026-0412)"
+                          value={form.pto_permit_number || ''}
+                          onChange={(e) => handleFormFieldChange('pto_permit_number', e.target.value.toUpperCase())}
+                          style={getFieldStyle('pto_permit_number', { padding: '7px 10px', fontSize: 12.5 })}
+                        />
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#475569', marginBottom: 3 }}>Issued Date</label>
+                            <input type="date" value={form.pto_issued_date || ''} onChange={(e) => handleFormFieldChange('pto_issued_date', e.target.value)} style={getFieldStyle('pto_issued_date', { padding: '6px 8px', fontSize: 12 })} />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: formErrors.pto_expiry_date ? '#dc2626' : '#475569', marginBottom: 3 }}>Expiry Date</label>
+                            <input type="date" value={form.pto_expiry_date || ''} onChange={(e) => handleFormFieldChange('pto_expiry_date', e.target.value)} style={getFieldStyle('pto_expiry_date', { padding: '6px 8px', fontSize: 12 })} />
+                          </div>
+                        </div>
+                        {formErrors.pto_expiry_date && <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600 }}>{formErrors.pto_expiry_date}</span>}
+                        <input type="file" ref={ptoFileInputRef} accept="image/jpeg,image/png,image/jpg,image/webp,application/pdf" style={{ display: 'none' }} onChange={(e) => handleDocFileSelect(e.target.files?.[0], 'pto')} />
+                        <button type="button" onClick={() => ptoFileInputRef.current?.click()} style={{ width: '100%', padding: '8px 10px', border: '1.5px dashed #cbd5e1', borderRadius: 6, background: ptoFile ? '#f0fdf4' : '#f8fafc', color: ptoFile ? '#166534' : '#475569', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                          <i className={ptoFile ? 'fas fa-check-circle' : 'fas fa-cloud-upload-alt'} style={{ marginRight: 6 }}></i>
+                          {ptoFile ? ptoFile.name : editingVehicle?.pto_document_url ? 'Replace PTO Permit File' : 'Upload PTO Permit File'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* PPA Permit Card */}
+                    <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: 14 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>PPA Permit (Port Authority Pass)</span>
+                        {editingVehicle?.ppa_document_url && !ppaFile && (
+                          <button type="button" onClick={() => handleViewDocFile('PPA Permit', editingVehicle.ppa_document_url, editingVehicle)} style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>View</button>
+                        )}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
+                        <input
+                          type="text"
+                          placeholder="PPA Permit / Pass No. (e.g. PPA-CDO-2026-88)"
+                          value={form.ppa_permit_number || ''}
+                          onChange={(e) => handleFormFieldChange('ppa_permit_number', e.target.value.toUpperCase())}
+                          style={getFieldStyle('ppa_permit_number', { padding: '7px 10px', fontSize: 12.5 })}
+                        />
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#475569', marginBottom: 3 }}>Issued Date</label>
+                            <input type="date" value={form.ppa_issued_date || ''} onChange={(e) => handleFormFieldChange('ppa_issued_date', e.target.value)} style={getFieldStyle('ppa_issued_date', { padding: '6px 8px', fontSize: 12 })} />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: formErrors.ppa_expiry_date ? '#dc2626' : '#475569', marginBottom: 3 }}>Expiry Date</label>
+                            <input type="date" value={form.ppa_expiry_date || ''} onChange={(e) => handleFormFieldChange('ppa_expiry_date', e.target.value)} style={getFieldStyle('ppa_expiry_date', { padding: '6px 8px', fontSize: 12 })} />
+                          </div>
+                        </div>
+                        {formErrors.ppa_expiry_date && <span style={{ fontSize: 11, color: '#dc2626', fontWeight: 600 }}>{formErrors.ppa_expiry_date}</span>}
+                        <input type="file" ref={ppaFileInputRef} accept="image/jpeg,image/png,image/jpg,image/webp,application/pdf" style={{ display: 'none' }} onChange={(e) => handleDocFileSelect(e.target.files?.[0], 'ppa')} />
+                        <button type="button" onClick={() => ppaFileInputRef.current?.click()} style={{ width: '100%', padding: '8px 10px', border: '1.5px dashed #cbd5e1', borderRadius: 6, background: ppaFile ? '#f0fdf4' : '#f8fafc', color: ppaFile ? '#166534' : '#475569', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                          <i className={ppaFile ? 'fas fa-check-circle' : 'fas fa-cloud-upload-alt'} style={{ marginRight: 6 }}></i>
+                          {ppaFile ? ppaFile.name : editingVehicle?.ppa_document_url ? 'Replace PPA Permit File' : 'Upload PPA Permit File'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

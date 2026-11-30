@@ -191,19 +191,20 @@ export default function ReportIssueScreen() {
         return;
       }
 
+      // IMPORTANT: quality: 1 + base64: false uses RawImageExporter on Android (prevents OOM crash on checkmark!)
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
         allowsEditing: false,
-        quality: 0.25,
-        base64: true,
+        quality: 1,
+        exif: false,
+        base64: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        const uriString = asset.base64
-          ? `data:image/jpeg;base64,${asset.base64}`
-          : asset.uri;
-        setPhotos((prev) => [...prev, uriString]);
+        if (asset?.uri) {
+          setPhotos((prev) => [...prev, asset.uri]);
+        }
       }
     } catch (err) {
       Alert.alert("Camera Error", err?.message || "Could not take photo.");
@@ -229,16 +230,16 @@ export default function ReportIssueScreen() {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsEditing: false,
-        quality: 0.25,
-        base64: true,
+        quality: 1,
+        exif: false,
+        base64: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        const uriString = asset.base64
-          ? `data:image/jpeg;base64,${asset.base64}`
-          : asset.uri;
-        setPhotos((prev) => [...prev, uriString]);
+        if (asset?.uri) {
+          setPhotos((prev) => [...prev, asset.uri]);
+        }
       }
     } catch (err) {
       Alert.alert("Photo Error", err?.message || "Could not select photo.");

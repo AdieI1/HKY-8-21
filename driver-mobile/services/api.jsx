@@ -364,6 +364,54 @@ export const markDeliveryArrivedAtHq = async (deliveryId) => {
 
 export const submitIncidentReport = async (incidentData) => {
     const token = await getToken();
+    const rawPhotos = Array.isArray(incidentData.photos) ? incidentData.photos : [];
+    const hasFileUris = rawPhotos.some((p) => {
+        const uri = typeof p === "string" ? p : p?.uri;
+        return typeof uri === "string" && (uri.startsWith("file://") || uri.startsWith("content://"));
+    });
+
+    if (hasFileUris) {
+        const formData = new FormData();
+        formData.append("delivery_id", String(incidentData.delivery_id));
+        formData.append("incident_type", String(incidentData.incident_type || "other"));
+        formData.append("incident_types", JSON.stringify(incidentData.incident_types || []));
+        formData.append("severity", String(incidentData.severity || "medium"));
+        formData.append("description", String(incidentData.description || ""));
+        if (incidentData.location_address) formData.append("location_address", String(incidentData.location_address));
+        if (incidentData.latitude != null) formData.append("latitude", String(incidentData.latitude));
+        if (incidentData.longitude != null) formData.append("longitude", String(incidentData.longitude));
+        formData.append("status", String(incidentData.status || "pending"));
+
+        rawPhotos.forEach((p, idx) => {
+            const uri = typeof p === "string" ? p : p?.uri;
+            if (typeof uri === "string" && (uri.startsWith("file://") || uri.startsWith("content://"))) {
+                formData.append("photos[]", {
+                    uri,
+                    name: `incident-${incidentData.delivery_id}-${idx}-${Date.now()}.jpg`,
+                    type: "image/jpeg",
+                });
+            }
+        });
+
+        const headers = {
+            Accept: "application/json",
+            "ngrok-skip-browser-warning": "true",
+        };
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
+        const response = await fetch(`${API_URL}/incident-reports`, {
+            method: "POST",
+            headers,
+            body: formData,
+        });
+
+        const data = await safeJson(response);
+        if (!response.ok) {
+            throw new Error(data?.message || "Failed to submit incident report.");
+        }
+        return data;
+    }
+
     const headers = {
         "Content-Type": "application/json",
         Accept: "application/json",

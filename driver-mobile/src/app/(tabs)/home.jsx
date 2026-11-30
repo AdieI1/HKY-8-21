@@ -295,9 +295,16 @@ export default function Home() {
                         <Ionicons name="trophy" size={14} color="#92400E" />
                         <Text style={styles.rewardBadgeText}>#1 Top Driver</Text>
                     </View>
-                    <Text style={styles.rewardBonusText}>
-                        ₱{Number(driverReward.bonus_amount || 1000).toLocaleString("en-PH")} Performance Bonus
-                    </Text>
+                    <View style={{ flex: 1, alignItems: "flex-end" }}>
+                        <Text style={styles.rewardBonusText} numberOfLines={1}>
+                            {driverReward.reward_label || `₱${Number(driverReward.bonus_amount || 1000).toLocaleString("en-PH")} Performance Bonus`}
+                        </Text>
+                        {Boolean(driverReward.valid_until_label) && (
+                            <Text style={{ fontSize: 10.5, color: "#92400E", fontWeight: "600", marginTop: 1 }}>
+                                {driverReward.valid_until_label}
+                            </Text>
+                        )}
+                    </View>
                 </View>
             )}
 

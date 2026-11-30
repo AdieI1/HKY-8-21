@@ -220,8 +220,27 @@ class IncidentReportController extends Controller
             $validated['photo_proof'] = $this->processBase64Image($validated['photo_proof']);
         }
 
-        // Handle photos if JSON string or array
-        if (isset($validated['photos'])) {
+        // Handle uploaded multipart photos[] array (crash-free mobile FormData uploads)
+        if ($request->hasFile('photos')) {
+            $uploadedFiles = $request->file('photos');
+            if (!is_array($uploadedFiles)) {
+                $uploadedFiles = [$uploadedFiles];
+            }
+            $storedPhotos = [];
+            foreach ($uploadedFiles as $file) {
+                if ($file && $file->isValid()) {
+                    $path = $file->store('incidents', 'public');
+                    $storedPhotos[] = '/storage/' . $path;
+                }
+            }
+            if (count($storedPhotos) > 0) {
+                $validated['photos'] = $storedPhotos;
+                if (empty($validated['photo_proof'])) {
+                    $validated['photo_proof'] = $storedPhotos[0];
+                }
+            }
+        } elseif (isset($validated['photos'])) {
+            // Backward-compatible base64 / URL JSON array fallback
             if (is_string($validated['photos'])) {
                 $decoded = json_decode($validated['photos'], true);
                 if (json_last_error() === JSON_ERROR_NONE) {
@@ -232,9 +251,11 @@ class IncidentReportController extends Controller
             if (is_array($validated['photos'])) {
                 $storedPhotos = [];
                 foreach ($validated['photos'] as $item) {
-                    $saved = $this->processBase64Image($item);
-                    if ($saved) {
-                        $storedPhotos[] = $saved;
+                    if (is_string($item)) {
+                        $saved = $this->processBase64Image($item);
+                        if ($saved) {
+                            $storedPhotos[] = $saved;
+                        }
                     }
                 }
                 if (count($storedPhotos) > 0) {

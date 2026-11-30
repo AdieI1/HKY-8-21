@@ -42,7 +42,59 @@ class Driver extends Model
         'license_file_url',
         'medical_certificate_file_url',
         'clearance_file_url',
+        'compliance_alerts',
     ];
+
+    /**
+     * Detects expiring or expired driver license & employment contract
+     * (1-month reminder: 8–30 days, 1-week urgent reminder: 1–7 days, expired: <= 0 days).
+     */
+    public function getComplianceAlertsAttribute(): array
+    {
+        if ($this->status === 'inactive') {
+            return [];
+        }
+
+        $alerts = [];
+        $today = now()->startOfDay();
+        $checks = [
+            [
+                'key' => 'driver_license',
+                'label' => "Driver's License",
+                'date' => $this->license_expiry_date,
+            ],
+            [
+                'key' => 'driver_contract',
+                'label' => 'Driver Employment Contract',
+                'date' => $this->contract_end,
+            ],
+        ];
+
+        foreach ($checks as $item) {
+            if (empty($item['date'])) {
+                continue;
+            }
+            try {
+                $expiry = \Carbon\Carbon::parse($item['date'])->startOfDay();
+                $daysRemaining = (int) $today->diffInDays($expiry, false);
+                if ($daysRemaining <= 30) {
+                    $window = $daysRemaining <= 0 ? 'expired' : ($daysRemaining <= 7 ? 'one_week' : 'one_month');
+                    $alerts[] = [
+                        'key' => $item['key'],
+                        'document_label' => $item['label'],
+                        'expiry_date' => $expiry->toDateString(),
+                        'days_remaining' => $daysRemaining,
+                        'window' => $window,
+                        'severity' => $window === 'one_month' ? 'warning' : 'critical',
+                    ];
+                }
+            } catch (\Throwable $e) {
+                continue;
+            }
+        }
+
+        return $alerts;
+    }
 
     protected function formatStorageUrl($path)
     {
