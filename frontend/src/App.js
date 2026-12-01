@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ProtectedRoute, PublicRoute } from './components/ProtectedRoute';
 import WebNotificationManager from './components/WebNotificationManager';
+import PasswordReminderModal from './components/PasswordReminderModal';
 
 // Route-based code splitting for maximum initial load performance
 const LoginPage = lazy(() => import('./pages/LoginPage'));
@@ -65,6 +66,7 @@ function App() {
     <ErrorBoundary>
       <BrowserRouter>
         <WebNotificationManager />
+        <PasswordReminderModal />
         <Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/" element={<PublicRoute><LoginPage /></PublicRoute>} />

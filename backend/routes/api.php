@@ -83,6 +83,16 @@ Route::post('/login', [
     'login'
 ]);
 
+Route::post('/login/verify-2fa', [
+    AuthController::class,
+    'verifyTwoFactor'
+]);
+
+Route::post('/login/resend-2fa', [
+    AuthController::class,
+    'resendTwoFactor'
+]);
+
 Route::post('/forgot-password', [
     AuthController::class,
     'forgotPassword'
@@ -161,6 +171,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/user/change-password', [
         AuthController::class,
         'changePassword'
+    ]);
+
+    Route::put('/profile/two-factor', [
+        AuthController::class,
+        'toggleTwoFactor'
     ]);
 
     Route::post('/driver/change-password', [
@@ -415,6 +430,13 @@ Route::middleware('auth:sanctum')->group(function () {
         [
             DeliveryController::class,
             'markArrivedAtHq'
+        ]
+    );
+    Route::post(
+        'deliveries/{delivery}/no-show-return-hq',
+        [
+            DeliveryController::class,
+            'returnToHqOnNoShow'
         ]
     );
 

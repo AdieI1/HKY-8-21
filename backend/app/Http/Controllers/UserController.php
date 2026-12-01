@@ -124,6 +124,7 @@ class UserController extends Controller
             'profile_photo_path' => $photoPath,
             'password' => Hash::make($tempPassword),
             'must_change_password' => true,
+            'password_changed_at' => now(),
             'status' => $request->status ?? 'active',
         ]);
 

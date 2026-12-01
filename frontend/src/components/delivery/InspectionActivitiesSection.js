@@ -87,62 +87,64 @@ export default function InspectionActivitiesSection({
 
   const palette = dark
     ? {
-        headingText: '#F8FAFC',
+        headingText: '#FFFFFF',
         headingIcon: '#F87171',
         cardBg: 'rgba(255, 255, 255, 0.05)',
         cardBorder: 'rgba(255, 255, 255, 0.12)',
-        subSurfaceBg: 'rgba(255, 255, 255, 0.06)',
-        subSurfaceBorder: 'rgba(255, 255, 255, 0.1)',
+        subSurfaceBg: 'rgba(255, 255, 255, 0.04)',
+        subSurfaceBorder: 'rgba(255, 255, 255, 0.12)',
         titleText: '#FFFFFF',
-        strongText: '#F1F5F9',
-        mutedText: '#94A3B8',
-        labelText: '#CBD5E1',
-        btnBg: 'rgba(255, 255, 255, 0.08)',
-        btnText: '#E2E8F0',
-        btnBorder: 'rgba(255, 255, 255, 0.2)',
-        passBg: 'rgba(34, 197, 94, 0.15)',
-        passText: '#4ADE80',
-        passBorder: 'rgba(74, 222, 128, 0.35)',
-        defectBg: 'rgba(239, 68, 68, 0.15)',
-        defectText: '#FCA5A5',
-        defectBadgeText: '#F87171',
-        defectBorder: 'rgba(248, 113, 113, 0.35)',
-        photoTitleText: '#CBD5E1',
-        photoIcon: '#38BDF8',
-        photoBorder: 'rgba(255, 255, 255, 0.2)',
-        emptyBg: 'rgba(255, 255, 255, 0.04)',
-        emptyBorder: 'rgba(255, 255, 255, 0.16)',
-        emptyText: '#CBD5E1',
+        strongText: '#FFFFFF',
+        mutedText: '#E2E8F0',
+        labelText: '#F8FAFC',
+        btnBg: '#2563EB',
+        btnText: '#FFFFFF',
+        btnBorder: '#60A5FA',
+        passBg: '#166534',
+        passText: '#86EFAC',
+        passPillText: '#FFFFFF',
+        passBorder: '#22C55E',
+        defectBg: '#991B1B',
+        defectText: '#FEE2E2',
+        defectBadgeText: '#FCA5A5',
+        defectBorder: '#EF4444',
+        photoTitleText: '#F1F5F9',
+        photoIcon: '#7DD3FC',
+        photoBorder: 'rgba(255, 255, 255, 0.16)',
+        emptyBg: 'rgba(255, 255, 255, 0.05)',
+        emptyBorder: 'rgba(255, 255, 255, 0.14)',
+        emptyText: '#E2E8F0',
         divider: 'rgba(255, 255, 255, 0.12)',
         iconTintOpacity: '26',
       }
     : {
-        headingText: '#374151',
+        headingText: '#1E293B',
         headingIcon: '#C53030',
         cardBg: '#FFFFFF',
-        cardBorder: '#E2E8F0',
+        cardBorder: '#CBD5E1',
         subSurfaceBg: '#F8FAFC',
         subSurfaceBorder: '#E2E8F0',
         titleText: '#0F172A',
-        strongText: '#334155',
-        mutedText: '#64748B',
-        labelText: '#475569',
-        btnBg: '#F1F5F9',
-        btnText: '#334155',
-        btnBorder: '#CBD5E1',
+        strongText: '#1E293B',
+        mutedText: '#475569',
+        labelText: '#334155',
+        btnBg: '#EFF6FF',
+        btnText: '#1D4ED8',
+        btnBorder: '#93C5FD',
         passBg: '#DCFCE7',
         passText: '#15803D',
-        passBorder: '#86EFAC',
+        passPillText: '#166534',
+        passBorder: '#4ADE80',
         defectBg: '#FEF2F2',
         defectText: '#991B1B',
         defectBadgeText: '#DC2626',
-        defectBorder: '#FECACA',
-        photoTitleText: '#475569',
+        defectBorder: '#F87171',
+        photoTitleText: '#334155',
         photoIcon: '#0284C7',
         photoBorder: '#CBD5E1',
         emptyBg: '#F8FAFC',
         emptyBorder: '#CBD5E1',
-        emptyText: '#64748B',
+        emptyText: '#475569',
         divider: '#E2E8F0',
         iconTintOpacity: null,
       };
@@ -213,27 +215,28 @@ export default function InspectionActivitiesSection({
         <div
           style={{
             border: `1px solid ${palette.cardBorder}`,
-            borderRadius: 10,
+            borderRadius: 8,
             background: palette.cardBg,
-            padding: '10px 12px',
+            padding: '12px 14px',
+            boxShadow: dark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.05)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11.5, fontWeight: 800, color: palette.headingText, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: palette.headingText, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                 <i className="fas fa-clipboard-check" style={{ marginRight: 6, color: palette.headingIcon }}></i>
                 Inspections ({workflowSorted.length})
               </span>
               {totalPhotoCount > 0 && (
                 <span
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: 700,
-                    padding: '2px 7px',
+                    padding: '3px 8px',
                     borderRadius: 10,
-                    background: dark ? 'rgba(56, 189, 248, 0.16)' : '#E0F2FE',
-                    color: dark ? '#38BDF8' : '#0369A1',
-                    border: `1px solid ${dark ? 'rgba(56, 189, 248, 0.35)' : '#BAE6FD'}`,
+                    background: dark ? '#0369A1' : '#E0F2FE',
+                    color: dark ? '#FFFFFF' : '#0369A1',
+                    border: `1px solid ${dark ? '#38BDF8' : '#7DD3FC'}`,
                   }}
                 >
                   <i className="fas fa-camera" style={{ marginRight: 4 }}></i>
@@ -247,39 +250,42 @@ export default function InspectionActivitiesSection({
                 type="button"
                 onClick={onOpenModal}
                 style={{
-                  background: dark ? 'rgba(56, 189, 248, 0.15)' : '#EFF6FF',
-                  color: dark ? '#38BDF8' : '#1D4ED8',
-                  border: `1px solid ${dark ? 'rgba(56, 189, 248, 0.38)' : '#BFDBFE'}`,
-                  borderRadius: 6,
-                  padding: '4px 9px',
-                  fontSize: 11,
+                  background: dark ? '#2563EB' : '#1D4ED8',
+                  color: '#FFFFFF',
+                  border: `1px solid ${dark ? '#60A5FA' : '#1E40AF'}`,
+                  borderRadius: 7,
+                  padding: '5px 11px',
+                  fontSize: 11.5,
                   fontWeight: 700,
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 5,
+                  gap: 6,
+                  boxShadow: '0 1px 4px rgba(37, 99, 235, 0.35)',
                 }}
               >
-                <i className="fas fa-expand-alt" style={{ fontSize: 10 }}></i>
+                <i className="fas fa-expand-alt" style={{ fontSize: 10.5 }}></i>
                 View Details &amp; Photos
               </button>
             )}
           </div>
 
           {latestChk && (
-            <div style={{ marginTop: 7, fontSize: 11.5, color: palette.labelText, lineHeight: 1.4 }}>
-              <span style={{ color: palette.mutedText }}>Latest: </span>
+            <div style={{ marginTop: 9, fontSize: 12.5, color: palette.labelText, lineHeight: 1.5 }}>
+              <span style={{ color: palette.mutedText, fontWeight: 500 }}>Latest: </span>
               <strong style={{ color: palette.titleText }}>{latestMeta.label}</strong>
               {latestItems.length > 0 && (
-                <span style={{ color: latestDefects > 0 ? palette.defectBadgeText : palette.passText, fontWeight: 700 }}>
+                <span style={{ color: latestDefects > 0 ? palette.defectBadgeText : palette.passText, fontWeight: 800 }}>
                   {' '}({latestPassed}/{latestItems.length}{latestDefects > 0 ? ` • ${latestDefects} Defect${latestDefects > 1 ? 's' : ''}` : ' Passed'})
                 </span>
               )}
-              <span style={{ color: palette.mutedText }}> • By {latestInspector} • {formatChecklistDate(latestChk.completed_at || latestChk.created_at)}</span>
+              <div style={{ color: palette.mutedText, fontSize: 12, marginTop: 2 }}>
+                By <strong style={{ color: palette.strongText }}>{latestInspector}</strong> • {formatChecklistDate(latestChk.completed_at || latestChk.created_at)}
+              </div>
             </div>
           )}
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
             {workflowSorted.map((chk) => {
               const meta = TYPE_META[chk.type] || { shortLabel: String(chk.type || 'Check').replace(/_/g, ' ') };
               const items = chk.items && typeof chk.items === 'object' ? Object.entries(chk.items) : [];
@@ -290,17 +296,17 @@ export default function InspectionActivitiesSection({
                   type="button"
                   onClick={onOpenModal || undefined}
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 11.5,
                     fontWeight: 700,
-                    padding: '2px 7px',
-                    borderRadius: 10,
+                    padding: '4px 10px',
+                    borderRadius: 12,
                     background: hasDefect ? palette.defectBg : palette.passBg,
-                    color: hasDefect ? palette.defectBadgeText : palette.passText,
+                    color: hasDefect ? (dark ? '#FFFFFF' : palette.defectBadgeText) : (palette.passPillText || palette.passText),
                     border: `1px solid ${hasDefect ? palette.defectBorder : palette.passBorder}`,
                     cursor: onOpenModal ? 'pointer' : 'default',
                   }}
                 >
-                  <i className={`fas ${hasDefect ? 'fa-exclamation-circle' : 'fa-check'}`} style={{ marginRight: 4, fontSize: 9.5 }}></i>
+                  <i className={`fas ${hasDefect ? 'fa-exclamation-circle' : 'fa-check'}`} style={{ marginRight: 5, fontSize: 10 }}></i>
                   {meta.shortLabel || meta.label}
                 </button>
               );

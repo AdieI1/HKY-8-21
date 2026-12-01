@@ -779,6 +779,41 @@ function DeliveryPage() {
   const openMapModal = () => { setEta(null); setDetectedHazards([]); setShowMapModal(true); };
   const closeMapModal = () => { setShowMapModal(false); setDetectedHazards([]); };
 
+  const [noShowActionLoading, setNoShowActionLoading] = useState(false);
+
+  const getActiveNoShowIncident = (d) => {
+    if (!d || !Array.isArray(d.incidents)) return null;
+    return d.incidents.find(
+      (inc) =>
+        inc.status !== 'resolved' &&
+        (inc.incident_type === 'customer_no_show' ||
+          (Array.isArray(inc.incident_types) && inc.incident_types.includes('customer_no_show')))
+    ) || null;
+  };
+
+  const handleNoShowReturnToHq = async (delivery) => {
+    if (!delivery) return;
+    const isLoaded = ['loading_cargo', 'out_for_delivery', 'arrived_dropoff', 'unloading_cargo'].includes(delivery.status);
+    const confirmMsg = isLoaded
+      ? `Switch ${deliveryCode(delivery.delivery_id)} to "Returning to HQ" so the driver brings the cargo safely back to the HJY warehouse and emails the customer?`
+      : `Switch ${deliveryCode(delivery.delivery_id)} to "Returning to HQ" due to Customer No-Show at pickup and notify the customer via Gmail?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setNoShowActionLoading(true);
+    try {
+      const res = await api.post(`/deliveries/${delivery.delivery_id}/no-show-return-hq`, {});
+      if (res.data?.delivery) {
+        setSelectedDelivery(res.data.delivery);
+      }
+      await loadData(true);
+      window.alert(res.data?.message || 'Truck instructed to Return to HQ and customer has been notified.');
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'Could not update delivery to Return to HQ.');
+    } finally {
+      setNoShowActionLoading(false);
+    }
+  };
+
   const currentStepIndex = selectedDelivery
     ? selectedDelivery.status === 'returning_to_hq' && selectedDelivery.hq_arrived_at
       ? STATUS_STEPS.findIndex((s) => s.key === 'arrived_hq')
@@ -1699,6 +1734,91 @@ function DeliveryPage() {
                                   }}
                                 >
                                   <i className="far fa-calendar-alt"></i> Propose Reschedule &amp; Notify Customer
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {(() => {
+                          const noShowInc = getActiveNoShowIncident(selectedDelivery);
+                          const canReturnHq = !['completed', 'cancelled', 'rejected', 'returning_to_hq'].includes(selectedDelivery.status);
+                          if (!noShowInc || !canReturnHq) return null;
+                          const isCargoOnboard = ['loading_cargo', 'out_for_delivery', 'arrived_dropoff', 'unloading_cargo'].includes(selectedDelivery.status);
+                          return (
+                            <div
+                              style={{
+                                background: '#FFFBEB',
+                                border: '1.5px solid #F59E0B',
+                                borderRadius: '10px',
+                                padding: '14px',
+                                margin: '14px 0 12px',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#92400E', fontWeight: 800, fontSize: '13px' }}>
+                                <i className="fas fa-user-slash" style={{ fontSize: '15px' }}></i>
+                                <span>
+                                  {isCargoOnboard
+                                    ? 'Customer / Receiver No-Show at Drop-off (Cargo Onboard)'
+                                    : 'Customer / Contact Person No-Show at Pickup'}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#78350F', marginTop: '6px', lineHeight: '1.45' }}>
+                                <strong>Driver Report:</strong> {noShowInc.description || 'Customer/contact person could not be reached.'}
+                                <div style={{ marginTop: '6px', padding: '6px 8px', background: '#FEF3C7', borderRadius: '6px', fontSize: '11.5px' }}>
+                                  {isCargoOnboard
+                                    ? 'Do not leave cargo unattended. Instruct driver to return cargo safely to HJY HQ warehouse for holding/redelivery.'
+                                    : 'Truck is empty at pickup. Instruct driver to return to HQ or propose a rescheduled pickup date.'}
+                                </div>
+                              </div>
+                              <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  disabled={noShowActionLoading}
+                                  onClick={() => handleNoShowReturnToHq(selectedDelivery)}
+                                  style={{
+                                    width: '100%',
+                                    padding: '9px 12px',
+                                    background: '#D97706',
+                                    color: '#FFFFFF',
+                                    border: 'none',
+                                    borderRadius: '6px',
+                                    fontWeight: 700,
+                                    fontSize: '12px',
+                                    cursor: noShowActionLoading ? 'not-allowed' : 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <i className="fas fa-warehouse"></i>
+                                  {noShowActionLoading
+                                    ? 'Updating...'
+                                    : isCargoOnboard
+                                    ? 'Return Cargo to HQ Warehouse (No-Show)'
+                                    : 'Return Truck to HQ (No-Show)'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openRescheduleModal(selectedDelivery)}
+                                  style={{
+                                    width: '100%',
+                                    padding: '8px 12px',
+                                    background: '#FFFFFF',
+                                    color: '#B45309',
+                                    border: '1px solid #FCD34D',
+                                    borderRadius: '6px',
+                                    fontWeight: 600,
+                                    fontSize: '12px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <i className="far fa-calendar-alt"></i> Propose Reschedule Instead
                                 </button>
                               </div>
                             </div>

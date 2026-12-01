@@ -112,7 +112,19 @@ class IncidentReportController extends Controller
             ];
         }
 
-        // Case 6: Road / Route Issue
+        // Case 6: Customer / Receiver No-Show or Unreachable
+        if (in_array('customer_no_show', $types)) {
+            return [
+                'action' => 'customer_no_show',
+                'title' => 'Customer / Contact Person No-Show or Unreachable',
+                'notes' => 'Driver arrived on site and could not reach the customer or contact person. Contact the customer immediately; if still unreachable, instruct truck to Return to HQ (holding cargo safely if at drop-off) or reschedule.',
+                'severity' => 'medium',
+                'can_dispatch_relief' => false,
+                'requires_refund_check' => false,
+            ];
+        }
+
+        // Case 7: Road / Route Issue
         if ($hasRoadIssue) {
             return [
                 'action' => 'reroute_advisory',
@@ -270,19 +282,73 @@ class IncidentReportController extends Controller
         $report = IncidentReport::create($validated);
 
         try {
-            $delivery = $report->delivery()->with(['request', 'driver.user', 'vehicle'])->first();
+            $delivery = $report->delivery()->with(['request.customer', 'driver.user', 'vehicle'])->first();
             $driverName = $delivery?->driver?->user?->full_name ?? 'Driver';
+            $driverPhone = $delivery?->driver?->user?->phone ?? 'N/A';
+            $plate = $delivery?->vehicle?->plate_number ?? 'N/A';
             $reqId = $delivery?->request?->request_id ? 'REQ' . str_pad($delivery->request->request_id, 4, '0', STR_PAD_LEFT) : 'Trip';
 
-            // Automatic Fleet Safety Lock: Set truck to broken if breakdown/accident or severe
+            // Automatic Fleet Safety Lock: Set truck to broken ONLY for mechanical/accident issues (never for customer_no_show!)
             $types = is_array($report->incident_types) ? $report->incident_types : [$report->incident_type];
-            $hasDisablingIssue = in_array('accident', $types) || 
-                                 in_array('vehicle_breakdown', $types) || 
-                                 in_array('engine_trouble', $types) || 
-                                 in_array($report->severity, ['high', 'severe']);
+            $isCustomerNoShowOnly = in_array('customer_no_show', $types)
+                && !in_array('accident', $types)
+                && !in_array('vehicle_breakdown', $types)
+                && !in_array('engine_trouble', $types);
+            $hasDisablingIssue = !$isCustomerNoShowOnly && (
+                in_array('accident', $types) ||
+                in_array('vehicle_breakdown', $types) ||
+                in_array('engine_trouble', $types) ||
+                in_array($report->severity, ['high', 'severe'])
+            );
 
             if ($hasDisablingIssue && $delivery?->vehicle) {
                 $delivery->vehicle->update(['status' => 'broken']);
+            }
+
+            // If Customer No-Show reported, immediately warn the customer via Gmail + AppNotification so they can respond
+            if (in_array('customer_no_show', $types) && $delivery?->request?->customer) {
+                $cust = $delivery->request->customer;
+                $delCode = 'DLV' . str_pad($delivery->delivery_id, 4, '0', STR_PAD_LEFT);
+                AppNotification::notify(
+                    'delivery_status',
+                    "Urgent: Driver Unable to Reach You (#{$delCode})",
+                    "Driver {$driverName} ({$driverPhone}) arrived and could not contact you or your receiver. Please respond immediately.",
+                    '/deliveries',
+                    $cust->user_id
+                );
+
+                if (!empty($cust->email)) {
+                    try {
+                        $custName = e($cust->full_name ?: 'Valued Customer');
+                        $safeDriver = e($driverName);
+                        $safePhone = e($driverPhone);
+                        $safePlate = e($plate);
+                        $safeLoc = e($report->location_address ?: ($delivery->request->dropoff_address ?: $delivery->request->pickup_address ?: 'Delivery Location'));
+                        \Illuminate\Support\Facades\Mail::send([], [], function ($message) use ($cust, $custName, $delCode, $safeDriver, $safePhone, $safePlate, $safeLoc) {
+                            $message->to($cust->email)
+                                ->subject("URGENT: HJY Driver Unable to Reach You (#{$delCode})")
+                                ->html("
+                                    <div style='font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 28px 24px; border: 1px solid #fca5a5; border-radius: 14px; background-color: #ffffff;'>
+                                        <div style='text-align: center; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #dc2626;'>
+                                            <h2 style='color: #b91c1c; margin: 0; font-size: 21px; font-weight: 800;'>HJY TRUCKING SERVICES</h2>
+                                            <p style='color: #dc2626; font-size: 12px; margin: 4px 0 0; font-weight: 700;'>URGENT CUSTOMER CONTACT ALERT &bull; #{$delCode}</p>
+                                        </div>
+                                        <p style='color: #1e293b; font-size: 15px;'>Hello <strong>{$custName}</strong>,</p>
+                                        <p style='color: #334155; font-size: 14px; line-height: 1.6;'>
+                                            Our driver <strong>{$safeDriver}</strong> (Plate: <strong>{$safePlate}</strong>) has arrived at <strong>{$safeLoc}</strong> and reported that neither you nor your designated contact person could be reached.
+                                        </p>
+                                        <div style='background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-size: 13.5px; color: #7f1d1d;'>
+                                            <p style='margin: 4px 0;'><strong>Driver Phone:</strong> {$safePhone}</p>
+                                            <p style='margin: 4px 0;'><strong>Action Needed:</strong> Please call the driver or HJY Dispatch immediately to avoid No-Show cancellation or Return-to-HQ warehouse holding.</p>
+                                        </div>
+                                        <p style='color: #94a3b8; font-size: 11.5px; text-align: center; margin: 16px 0 0;'>HJY Trucking Services &bull; Cagayan de Oro City, Mindanao, Philippines</p>
+                                    </div>
+                                ");
+                        });
+                    } catch (\Throwable $mailErr) {
+                        \Log::warning('Failed sending customer no-show email: ' . $mailErr->getMessage());
+                    }
+                }
             }
 
             $formattedTypes = count($report->incident_types ?: []) > 1

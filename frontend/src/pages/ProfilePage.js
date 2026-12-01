@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import api from '../api/api-client';
 import NotificationBell from '../components/NotificationBell';
 import { validatePhoneNumber, formatPhoneInput, formatNameInput } from '../utils/validation';
 
 function ProfilePage() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('auth_user') || '{}'));
   const [totalAdmins, setTotalAdmins] = useState(1);
   const [currentDate, setCurrentDate] = useState('');
@@ -19,12 +21,17 @@ function ProfilePage() {
   const [photoPreview, setPhotoPreview] = useState(null);
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
-  const [passData, setPassData] = useState({ newPassword: '', confirmPassword: '' });
+  const [passData, setPassData] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [passError, setPassError] = useState('');
   const [passSuccess, setPassSuccess] = useState('');
 
+  const [twoFactorSaving, setTwoFactorSaving] = useState(false);
+  const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
+  const [disable2FAPassword, setDisable2FAPassword] = useState('');
+  const [disable2FAError, setDisable2FAError] = useState('');
+
   const [themeOn, setThemeOn] = useState(() => localStorage.getItem('pref_theme') === 'dark');
-  const [twoFactor, setTwoFactor] = useState(() => localStorage.getItem('pref_2fa') === 'true');
+  const [twoFactor, setTwoFactor] = useState(() => Boolean(JSON.parse(localStorage.getItem('auth_user') || '{}')?.two_factor_enabled));
   const [notifOn, setNotifOn] = useState(() => localStorage.getItem('pref_notif') !== 'false');
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('pref_sound') !== 'false');
   const [dateFormat, setDateFormat] = useState(() => localStorage.getItem('pref_date_format') || 'MM/DD/YY');
@@ -42,10 +49,11 @@ function ProfilePage() {
 
   const loadProfile = useCallback(async () => {
     try {
-      const [meRes, usersRes] = await Promise.all([api.get('/me').catch(() => null), api.get('/users').catch(() => ({ data: [] }))]);
+      const [meRes, usersRes] = await Promise.all([api.get('/me', { skipCache: true }).catch(() => null), api.get('/users').catch(() => ({ data: [] }))]);
       const currentUser = meRes?.data || JSON.parse(localStorage.getItem('auth_user') || '{}');
       if (currentUser && currentUser.user_id) {
         setUser(currentUser);
+        setTwoFactor(Boolean(currentUser.two_factor_enabled));
         localStorage.setItem('auth_user', JSON.stringify(currentUser));
         const names = (currentUser.full_name || '').split(' ');
         setFormData({ firstName: names[0] || '', lastName: names.slice(1).join(' ') || '', email: currentUser.email || '', phone: currentUser.phone || '', username: currentUser.username || '' });
@@ -58,6 +66,16 @@ function ProfilePage() {
   }, []);
 
   useEffect(() => { loadProfile(); }, [loadProfile]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('changePassword') === '1') {
+      setShowPasswordModal(true);
+      params.delete('changePassword');
+      const next = params.toString();
+      navigate(next ? `/profile?${next}` : '/profile', { replace: true });
+    }
+  }, [location.search, navigate]);
 
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0];
@@ -103,17 +121,101 @@ function ProfilePage() {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (!passData.newPassword || passData.newPassword.length < 6) { setPassError('Password must be at least 6 characters.'); return; }
-    if (passData.newPassword !== passData.confirmPassword) { setPassError('Passwords do not match.'); return; }
+    if (!passData.currentPassword) { setPassError('Please enter your current password.'); return; }
+    if (!passData.newPassword || passData.newPassword.length < 6) { setPassError('New password must be at least 6 characters.'); return; }
+    if (passData.newPassword !== passData.confirmPassword) { setPassError('New passwords do not match.'); return; }
+    if (passData.currentPassword === passData.newPassword) { setPassError('New password must be different from your current password.'); return; }
     setSaving(true);
     setPassError('');
     try {
-      await api.put(`/users/${user.user_id}`, { password: passData.newPassword });
-      setPassSuccess('Password changed successfully!');
-      setTimeout(() => { setShowPasswordModal(false); setPassSuccess(''); setPassData({ newPassword: '', confirmPassword: '' }); }, 1500);
+      const res = await api.post('/user/change-password', {
+        current_password: passData.currentPassword,
+        new_password: passData.newPassword,
+        new_password_confirmation: passData.confirmPassword,
+      });
+      if (res.data?.user) {
+        setUser(res.data.user);
+        localStorage.setItem('auth_user', JSON.stringify(res.data.user));
+      }
+      setPassSuccess(res.data?.message || 'Password updated successfully!');
+      setTimeout(() => {
+        setShowPasswordModal(false);
+        setPassSuccess('');
+        setPassData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      }, 1500);
     } catch (err) {
-      setPassError(err.response?.data?.message || 'Failed to update password.');
+      const errors = err.response?.data?.errors;
+      if (errors) {
+        const first = Object.values(errors)[0];
+        setPassError(Array.isArray(first) ? first[0] : first);
+      } else {
+        setPassError(err.response?.data?.message || 'Failed to update password.');
+      }
     } finally { setSaving(false); }
+  };
+
+  const handleToggleTwoFactor = async () => {
+    if (twoFactorSaving) return;
+    setErrorMsg('');
+    setSaveSuccess('');
+
+    // Turning OFF requires current password verification
+    if (twoFactor) {
+      setDisable2FAPassword('');
+      setDisable2FAError('');
+      setShowDisable2FAModal(true);
+      return;
+    }
+
+    // Turning ON enables Email OTP immediately
+    setTwoFactorSaving(true);
+    try {
+      const res = await api.put('/profile/two-factor', { enabled: true });
+      const updatedUser = res.data?.user || { ...user, two_factor_enabled: true };
+      setUser(updatedUser);
+      setTwoFactor(Boolean(updatedUser.two_factor_enabled));
+      localStorage.setItem('auth_user', JSON.stringify(updatedUser));
+      setSaveSuccess(res.data?.message || 'Two-Factor Authentication enabled via Gmail OTP!');
+      setTimeout(() => setSaveSuccess(''), 5000);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Failed to enable Two-Factor Authentication.');
+    } finally {
+      setTwoFactorSaving(false);
+    }
+  };
+
+  const handleConfirmDisable2FA = async (e) => {
+    e.preventDefault();
+    if (!disable2FAPassword) {
+      setDisable2FAError('Please enter your current password.');
+      return;
+    }
+    setTwoFactorSaving(true);
+    setDisable2FAError('');
+    try {
+      const res = await api.put('/profile/two-factor', {
+        enabled: false,
+        current_password: disable2FAPassword,
+      });
+      const updatedUser = res.data?.user || { ...user, two_factor_enabled: false };
+      setUser(updatedUser);
+      setTwoFactor(Boolean(updatedUser.two_factor_enabled));
+      localStorage.setItem('auth_user', JSON.stringify(updatedUser));
+      setShowDisable2FAModal(false);
+      setDisable2FAPassword('');
+      setSaveSuccess(res.data?.message || 'Two-Factor Authentication has been disabled.');
+      setTimeout(() => setSaveSuccess(''), 4000);
+    } catch (err) {
+      const errors = err.response?.data?.errors;
+      if (errors) {
+        const first = Object.values(errors)[0];
+        setDisable2FAError(Array.isArray(first) ? first[0] : first);
+      } else {
+        setDisable2FAError(err.response?.data?.message || 'Failed to disable Two-Factor Authentication.');
+      }
+    } finally {
+      setTwoFactorSaving(false);
+    }
   };
 
   const toggleTheme = () => {
@@ -123,7 +225,14 @@ function ProfilePage() {
     if (next) { document.body.classList.add('dark-theme'); } else { document.body.classList.remove('dark-theme'); }
   };
 
-  const toggleSetting = (key, val, setter) => { setter(val); localStorage.setItem(key, String(val)); };
+  const toggleSetting = (key, val, setter) => {
+    setter(val);
+    localStorage.setItem(key, String(val));
+    if (key === 'pref_sound') {
+      localStorage.setItem('hjy_notif_sound_muted', val ? '0' : '1');
+      window.dispatchEvent(new CustomEvent('hjy:sound-pref-changed'));
+    }
+  };
 
   const formatLastLogin = (val) => {
     if (!val) return 'Today, ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -141,6 +250,23 @@ function ProfilePage() {
   const createdFormatted = user.created_at
     ? new Date(user.created_at).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).replace(/\//g, ' – ')
     : '09 – 16 – 2024';
+
+  const pwRefDate = user.password_changed_at || user.created_at;
+  const passwordAgeDays =
+    typeof user.password_age_days === 'number'
+      ? user.password_age_days
+      : pwRefDate
+        ? Math.max(0, Math.floor((Date.now() - new Date(pwRefDate).getTime()) / (1000 * 60 * 60 * 24)))
+        : 0;
+  const passwordChangeRecommended =
+    typeof user.password_change_recommended === 'boolean'
+      ? user.password_change_recommended
+      : passwordAgeDays >= 30;
+  const lastPasswordFormatted = pwRefDate
+    ? new Date(pwRefDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Not recorded';
+  const passwordAgeLabel =
+    passwordAgeDays === 0 ? 'Today' : passwordAgeDays === 1 ? '1 day ago' : `${passwordAgeDays} days ago`;
 
   return (
     <div className={`dashboard-container ${themeOn ? 'dark-theme' : ''}`}>
@@ -240,9 +366,116 @@ function ProfilePage() {
             <section className="pf-panel">
               <h3 className="pf-panel-title"><i className="fas fa-shield-alt pf-panel-icon"></i> Security</h3>
               <div className="pf-security-list">
-                <div className="pf-sec-row"><div className="pf-sec-left"><div className="pf-sec-icon-wrap pf-sec-icon-gray"><i className="fas fa-lock"></i></div><div className="pf-sec-info"><span className="pf-sec-field-label">Password</span><span className="pf-sec-dots">••••••••••</span></div></div><button className="pf-change-pw-btn" onClick={() => setShowPasswordModal(true)}>Change Password</button></div>
-                <div className="pf-sec-row"><div className="pf-sec-left"><div className="pf-2fa-badge">2FA</div><div className="pf-sec-info"><span className="pf-sec-field-label">Two-Factor Authentication</span><span className="pf-sec-sub">Add an extra layer of security</span></div></div><div className="pf-sec-toggle-group"><label className="pf-toggle"><input type="checkbox" checked={twoFactor} onChange={() => toggleSetting('pref_2fa', !twoFactor, setTwoFactor)} /><span className="pf-toggle-track"></span></label><span className="pf-2fa-on-label">{twoFactor ? 'On' : 'Off'}</span></div></div>
-                <div className="pf-sec-row pf-sec-row-last"><div className="pf-sec-left"><div className="pf-sec-icon-wrap pf-sec-icon-gray"><i className="far fa-calendar-check"></i></div><div className="pf-sec-info"><span className="pf-sec-field-label">Last Password Update</span><span className="pf-sec-sub">Active</span></div></div><button className="pf-update-btn" onClick={() => setShowPasswordModal(true)}><i className="fas fa-key"></i> Update</button></div>
+                <div className="pf-sec-row">
+                  <div className="pf-sec-left">
+                    <div className="pf-sec-icon-wrap pf-sec-icon-gray"><i className="fas fa-lock"></i></div>
+                    <div className="pf-sec-info">
+                      <span className="pf-sec-field-label">Password</span>
+                      <span className="pf-sec-dots">••••••••••</span>
+                    </div>
+                  </div>
+                  <button
+                    className="pf-change-pw-btn"
+                    onClick={() => {
+                      setPassError('');
+                      setPassSuccess('');
+                      setPassData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                      setShowPasswordModal(true);
+                    }}
+                  >
+                    Change Password
+                  </button>
+                </div>
+
+                <div className="pf-sec-row">
+                  <div className="pf-sec-left">
+                    <div className="pf-2fa-badge">2FA</div>
+                    <div className="pf-sec-info">
+                      <span className="pf-sec-field-label">Two-Factor Authentication</span>
+                      <span className="pf-sec-sub">
+                        {twoFactor
+                          ? `Active via Gmail OTP (${user.email || 'registered email'})`
+                          : 'Require a 6-digit Gmail code on sign-in'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="pf-sec-toggle-group">
+                    <label className="pf-toggle">
+                      <input
+                        type="checkbox"
+                        checked={twoFactor}
+                        disabled={twoFactorSaving}
+                        onChange={handleToggleTwoFactor}
+                      />
+                      <span className="pf-toggle-track"></span>
+                    </label>
+                    <span className="pf-2fa-on-label" style={{ color: twoFactor ? '#16a34a' : undefined }}>
+                      {twoFactorSaving ? '...' : twoFactor ? 'On' : 'Off'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pf-sec-row pf-sec-row-last">
+                  <div className="pf-sec-left">
+                    <div
+                      className="pf-sec-icon-wrap pf-sec-icon-gray"
+                      style={passwordChangeRecommended ? { background: '#FEF3C7', color: '#D97706' } : undefined}
+                    >
+                      <i className={passwordChangeRecommended ? 'fas fa-exclamation-triangle' : 'far fa-calendar-check'}></i>
+                    </div>
+                    <div className="pf-sec-info">
+                      <span className="pf-sec-field-label">Last Password Update</span>
+                      <span className="pf-sec-sub">
+                        {lastPasswordFormatted} ({passwordAgeLabel})
+                      </span>
+                      {passwordChangeRecommended ? (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            marginTop: 4,
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            color: '#B45309',
+                            background: '#FEF3C7',
+                            border: '1px solid #FCD34D',
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                          }}
+                        >
+                          <i className="fas fa-shield-alt"></i>
+                          Over 30 days — change your password to be more secure
+                        </span>
+                      ) : (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            marginTop: 3,
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            color: '#15803D',
+                          }}
+                        >
+                          <i className="fas fa-check-circle"></i> Up to date
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    className="pf-update-btn"
+                    onClick={() => {
+                      setPassError('');
+                      setPassSuccess('');
+                      setPassData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                      setShowPasswordModal(true);
+                    }}
+                  >
+                    <i className="fas fa-key"></i> Update
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -262,23 +495,110 @@ function ProfilePage() {
 
       {/* Password Change Modal */}
       {showPasswordModal && (
-        <div className="modal" style={{ display: 'flex', position: 'fixed', inset: 0, alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)', zIndex: 1000 }}>
-          <div className="modal-content" style={{ background: themeOn ? '#41365e' : '#fff', color: themeOn ? '#F8FAFC' : '#1F2937', borderRadius: 10, padding: 24, width: '100%', maxWidth: 400, border: themeOn ? '1px solid #D1000C' : 'none' }}>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: 18, color: themeOn ? '#F8FAFC' : '#1F2937' }}>Change Password</h3>
-            {passError && <div style={{ color: '#ff6b6b', marginBottom: 12, fontSize: 13 }}>{passError}</div>}
-            {passSuccess && <div style={{ color: '#34D399', marginBottom: 12, fontSize: 13 }}>{passSuccess}</div>}
+        <div className="modal" style={{ display: 'flex', position: 'fixed', inset: 0, alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)', zIndex: 1000 }}>
+          <div className="modal-content" style={{ background: themeOn ? '#41365e' : '#fff', color: themeOn ? '#F8FAFC' : '#1F2937', borderRadius: 12, padding: 24, width: '100%', maxWidth: 420, border: themeOn ? '1px solid #D1000C' : 'none' }}>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: 18, color: themeOn ? '#F8FAFC' : '#1F2937' }}>Change Password</h3>
+            <p style={{ margin: '0 0 14px 0', fontSize: 12.5, color: themeOn ? '#CBD5E1' : '#64748B' }}>
+              Enter your current password and choose a new password. Other active sessions will be signed out automatically.
+            </p>
+            {passError && <div style={{ color: '#DC2626', background: '#FEF2F2', border: '1px solid #FECACA', padding: '8px 10px', borderRadius: 6, marginBottom: 12, fontSize: 12.5 }}>{passError}</div>}
+            {passSuccess && <div style={{ color: '#047857', background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '8px 10px', borderRadius: 6, marginBottom: 12, fontSize: 12.5 }}>{passSuccess}</div>}
             <form onSubmit={handleChangePassword}>
               <div style={{ marginBottom: 12 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4, color: themeOn ? '#E2E8F0' : '#374151' }}>Current Password</label>
+                <input
+                  type="password"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #cbd5e1', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }}
+                  value={passData.currentPassword}
+                  onChange={(e) => setPassData({ ...passData, currentPassword: e.target.value })}
+                  required
+                />
+              </div>
+              <div style={{ marginBottom: 12 }}>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4, color: themeOn ? '#E2E8F0' : '#374151' }}>New Password</label>
-                <input type="password" style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #352a4f', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }} value={passData.newPassword} onChange={(e) => setPassData({ ...passData, newPassword: e.target.value })} required minLength={6} />
+                <input
+                  type="password"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #cbd5e1', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }}
+                  value={passData.newPassword}
+                  onChange={(e) => setPassData({ ...passData, newPassword: e.target.value })}
+                  required
+                  minLength={6}
+                />
               </div>
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4, color: themeOn ? '#E2E8F0' : '#374151' }}>Confirm New Password</label>
-                <input type="password" style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #352a4f', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }} value={passData.confirmPassword} onChange={(e) => setPassData({ ...passData, confirmPassword: e.target.value })} required minLength={6} />
+                <input
+                  type="password"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #cbd5e1', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }}
+                  value={passData.confirmPassword}
+                  onChange={(e) => setPassData({ ...passData, confirmPassword: e.target.value })}
+                  required
+                  minLength={6}
+                />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" onClick={() => setShowPasswordModal(false)} style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid #352a4f', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#E2E8F0' : '#333', cursor: 'pointer' }}>Cancel</button>
-                <button type="submit" disabled={saving} style={{ padding: '8px 16px', borderRadius: 6, border: 'none', background: '#D1000C', color: '#fff', cursor: 'pointer', fontWeight: 600 }}>{saving ? 'Updating...' : 'Update Password'}</button>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordModal(false)}
+                  style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid #cbd5e1', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#E2E8F0' : '#333', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  style={{ padding: '8px 16px', borderRadius: 6, border: 'none', background: '#D1000C', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  {saving ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Disable Two-Factor Authentication Confirmation Modal */}
+      {showDisable2FAModal && (
+        <div className="modal" style={{ display: 'flex', position: 'fixed', inset: 0, alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)', zIndex: 1000 }}>
+          <div className="modal-content" style={{ background: themeOn ? '#41365e' : '#fff', color: themeOn ? '#F8FAFC' : '#1F2937', borderRadius: 12, padding: 24, width: '100%', maxWidth: 400, border: themeOn ? '1px solid #D1000C' : 'none' }}>
+            <h3 style={{ margin: '0 0 8px 0', fontSize: 18, color: themeOn ? '#F8FAFC' : '#1F2937' }}>
+              Disable Two-Factor Authentication
+            </h3>
+            <p style={{ margin: '0 0 14px 0', fontSize: 12.5, color: themeOn ? '#CBD5E1' : '#64748B', lineHeight: 1.5 }}>
+              Confirm your current password to turn off Gmail 2FA verification for your account.
+            </p>
+            {disable2FAError && (
+              <div style={{ color: '#DC2626', background: '#FEF2F2', border: '1px solid #FECACA', padding: '8px 10px', borderRadius: 6, marginBottom: 12, fontSize: 12.5 }}>
+                {disable2FAError}
+              </div>
+            )}
+            <form onSubmit={handleConfirmDisable2FA}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4, color: themeOn ? '#E2E8F0' : '#374151' }}>Current Password</label>
+                <input
+                  type="password"
+                  autoFocus
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #cbd5e1', boxSizing: 'border-box', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#F8FAFC' : '#333' }}
+                  value={disable2FAPassword}
+                  onChange={(e) => setDisable2FAPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => { setShowDisable2FAModal(false); setDisable2FAPassword(''); setDisable2FAError(''); }}
+                  style={{ padding: '8px 16px', borderRadius: 6, border: '1px solid #cbd5e1', background: themeOn ? '#1A1A2E' : '#fff', color: themeOn ? '#E2E8F0' : '#333', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={twoFactorSaving}
+                  style={{ padding: '8px 16px', borderRadius: 6, border: 'none', background: '#D1000C', color: '#fff', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  {twoFactorSaving ? 'Disabling...' : 'Confirm & Disable 2FA'}
+                </button>
               </div>
             </form>
           </div>

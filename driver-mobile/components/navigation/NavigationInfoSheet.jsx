@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  Linking,
 } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -236,6 +237,54 @@ export default function NavigationInfoSheet({
                 </Text>
               )}
             </View>
+            {(() => {
+              const customerTel = String(delivery.customerPhone || delivery.contact || "").replace(/[^0-9+]/g, "");
+              const receiverTel = String(delivery.receiverPhone || "").replace(/[^0-9+]/g, "");
+              const hasSeparateReceiver = Boolean(receiverTel && receiverTel !== customerTel);
+              if (!customerTel && !receiverTel) return null;
+
+              const dialNumber = (num) => {
+                Linking.openURL(`tel:${num}`).catch(() => {
+                  Alert.alert("Call Unavailable", "Could not open phone dialer on this device.");
+                });
+              };
+
+              const onPressCall = () => {
+                if (hasSeparateReceiver && customerTel) {
+                  Alert.alert(
+                    "Call Contact",
+                    "Choose who to call:",
+                    [
+                      { text: `Call Customer (${delivery.customerPhone || delivery.contact})`, onPress: () => dialNumber(customerTel) },
+                      { text: `Call Receiver (${delivery.receiverPhone})`, onPress: () => dialNumber(receiverTel) },
+                      { text: "Cancel", style: "cancel" },
+                    ]
+                  );
+                } else {
+                  dialNumber(customerTel || receiverTel);
+                }
+              };
+
+              return (
+                <TouchableOpacity
+                  onPress={onPressCall}
+                  activeOpacity={0.8}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                    backgroundColor: "#16A34A",
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 20,
+                    marginLeft: 8,
+                  }}
+                >
+                  <Ionicons name="call" size={15} color="#FFFFFF" />
+                  <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "700" }}>Call</Text>
+                </TouchableOpacity>
+              );
+            })()}
           </View>
 
           <View style={styles.warningBox}>

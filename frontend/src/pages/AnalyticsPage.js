@@ -843,7 +843,7 @@ function AnalyticsPage() {
                           </div>
                           {isAdmin && (
                             <Link
-                              to="/settings?tab=pricing"
+                              to="/settings?tab=rules"
                               style={{
                                 fontSize: 11,
                                 fontWeight: 700,

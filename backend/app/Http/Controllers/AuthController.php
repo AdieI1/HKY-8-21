@@ -7,11 +7,13 @@ use App\Models\SystemLog;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -76,14 +78,220 @@ class AuthController extends Controller
 
         RateLimiter::clear($throttleKey);
 
+        // If Two-Factor Authentication is enabled, issue a 6-digit Gmail OTP challenge before granting a token
+        if ($user->two_factor_enabled && !empty($user->email)) {
+            $code = (string) random_int(100000, 999999);
+            $challengeToken = Str::random(64);
+
+            Cache::put("login_2fa:{$challengeToken}", [
+                'user_id' => $user->user_id,
+                'code_hash' => Hash::make($code),
+                'attempts' => 0,
+            ], now()->addMinutes(10));
+
+            try {
+                $this->sendTwoFactorCodeEmail($user, $code);
+            } catch (\Throwable $e) {
+                Cache::forget("login_2fa:{$challengeToken}");
+                Log::error('Failed to send 2FA verification email: ' . $e->getMessage());
+                return response()->json([
+                    'message' => 'Could not send 2FA verification email right now. Please check mail settings or try again.',
+                ], 500);
+            }
+
+            $masked = $this->maskEmail($user->email);
+
+            return response()->json([
+                'requires_2fa' => true,
+                'two_factor_token' => $challengeToken,
+                'email_masked' => $masked,
+                'message' => "A 6-digit 2FA verification code has been sent to {$masked} (valid for 10 minutes).",
+            ]);
+        }
+
+        return $this->completeLoginResponse($user, 'Logged In');
+    }
+
+    /**
+     * Step 2 of 2FA Login: Verify the 6-digit Gmail OTP and issue the Sanctum token.
+     */
+    public function verifyTwoFactor(Request $request)
+    {
+        $validated = $request->validate([
+            'two_factor_token' => 'required|string',
+            'code' => 'required|string|size:6',
+        ]);
+
+        $cacheKey = 'login_2fa:' . $validated['two_factor_token'];
+        $challenge = Cache::get($cacheKey);
+
+        if (!$challenge || empty($challenge['user_id'])) {
+            return response()->json([
+                'message' => 'Your 2FA verification session has expired. Please sign in again.',
+            ], 422);
+        }
+
+        if (($challenge['attempts'] ?? 0) >= 5) {
+            Cache::forget($cacheKey);
+            return response()->json([
+                'message' => 'Too many incorrect 2FA codes. Please sign in again to request a new code.',
+            ], 429);
+        }
+
+        if (!Hash::check(trim($validated['code']), $challenge['code_hash'])) {
+            $challenge['attempts'] = ($challenge['attempts'] ?? 0) + 1;
+            Cache::put($cacheKey, $challenge, now()->addMinutes(10));
+            $remaining = max(0, 5 - $challenge['attempts']);
+            return response()->json([
+                'message' => $remaining > 0
+                    ? "Incorrect 6-digit verification code. {$remaining} attempt(s) remaining."
+                    : 'Too many incorrect 2FA codes. Please sign in again.',
+            ], 422);
+        }
+
+        Cache::forget($cacheKey);
+
+        $user = User::find($challenge['user_id']);
+        if (!$user || $user->status !== 'active') {
+            return response()->json([
+                'message' => 'This account is inactive or unavailable.',
+            ], 422);
+        }
+
+        return $this->completeLoginResponse($user, 'Logged In (2FA Verified)');
+    }
+
+    /**
+     * Resend a fresh 6-digit Gmail OTP for an active 2FA login challenge.
+     */
+    public function resendTwoFactor(Request $request)
+    {
+        $validated = $request->validate([
+            'two_factor_token' => 'required|string',
+        ]);
+
+        $cacheKey = 'login_2fa:' . $validated['two_factor_token'];
+        $challenge = Cache::get($cacheKey);
+
+        if (!$challenge || empty($challenge['user_id'])) {
+            return response()->json([
+                'message' => 'Your 2FA verification session has expired. Please sign in again.',
+            ], 422);
+        }
+
+        $resendKey = 'login_2fa_resend:' . $validated['two_factor_token'];
+        if (RateLimiter::tooManyAttempts($resendKey, 3)) {
+            $seconds = RateLimiter::availableIn($resendKey);
+            return response()->json([
+                'message' => "Please wait {$seconds} second(s) before requesting another code.",
+            ], 429);
+        }
+        RateLimiter::hit($resendKey, 60);
+
+        $user = User::find($challenge['user_id']);
+        if (!$user || $user->status !== 'active' || empty($user->email)) {
+            Cache::forget($cacheKey);
+            return response()->json([
+                'message' => 'Account unavailable. Please sign in again.',
+            ], 422);
+        }
+
+        $code = (string) random_int(100000, 999999);
+        Cache::put($cacheKey, [
+            'user_id' => $user->user_id,
+            'code_hash' => Hash::make($code),
+            'attempts' => 0,
+        ], now()->addMinutes(10));
+
+        try {
+            $this->sendTwoFactorCodeEmail($user, $code);
+        } catch (\Throwable $e) {
+            Log::error('Failed to resend 2FA verification email: ' . $e->getMessage());
+            return response()->json([
+                'message' => 'Could not resend 2FA code right now. Please try again shortly.',
+            ], 500);
+        }
+
+        $masked = $this->maskEmail($user->email);
+
+        return response()->json([
+            'message' => "A new 6-digit verification code has been sent to {$masked}.",
+        ]);
+    }
+
+    /**
+     * Enable or disable Email-based Two-Factor Authentication for the logged-in user.
+     * Disabling requires current password verification.
+     */
+    public function toggleTwoFactor(Request $request)
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'enabled' => 'required|boolean',
+            'current_password' => 'nullable|string',
+        ]);
+
+        $enable = (bool) $validated['enabled'];
+
+        if ($enable && empty($user->email)) {
+            return response()->json([
+                'message' => 'Please add a valid email address to your profile before enabling Two-Factor Authentication.',
+            ], 422);
+        }
+
+        if (!$enable) {
+            $currentPassword = (string) ($validated['current_password'] ?? '');
+            if ($currentPassword === '' || !Hash::check($currentPassword, $user->password)) {
+                throw ValidationException::withMessages([
+                    'current_password' => ['Please enter your current password to disable Two-Factor Authentication.'],
+                ]);
+            }
+        }
+
+        $user->forceFill([
+            'two_factor_enabled' => $enable,
+        ])->save();
+
+        try {
+            $log = SystemLog::create([
+                'user_id' => $user->user_id,
+                'action' => $enable
+                    ? 'Enabled Two-Factor Authentication (Email OTP)'
+                    : 'Disabled Two-Factor Authentication',
+            ]);
+            \App\Events\UserActivityLogged::dispatch($log);
+        } catch (\Throwable $e) {
+            Log::warning('Audit log error on toggleTwoFactor: ' . $e->getMessage());
+        }
+
+        $this->sendSecurityAlertEmail(
+            $user,
+            $enable
+                ? 'Security Notice: Two-Factor Authentication Enabled'
+                : 'Security Notice: Two-Factor Authentication Disabled',
+            $enable
+                ? 'Two-Factor Authentication (Gmail 6-digit verification code) has been <strong>enabled</strong> on your HJY Trucking account. Future web sign-ins will require a verification code sent to this email.'
+                : 'Two-Factor Authentication has been <strong>disabled</strong> on your HJY Trucking account. If you did not make this change, change your password and contact the administrator immediately.'
+        );
+
+        return response()->json([
+            'message' => $enable
+                ? 'Two-Factor Authentication enabled! A 6-digit Gmail verification code will be required on your next sign-in.'
+                : 'Two-Factor Authentication has been disabled.',
+            'user' => $user->fresh()->load(['role', 'driver']),
+        ]);
+    }
+
+    private function completeLoginResponse(User $user, string $logAction)
+    {
         $token = $user->createToken('auth_token')->plainTextToken;
 
         $user->load(['role', 'driver']);
 
-        // Automatically record login system log
         $loginLog = SystemLog::create([
             'user_id' => $user->user_id,
-            'action' => 'Logged In',
+            'action' => $logAction,
         ]);
 
         try {
@@ -103,6 +311,8 @@ class AuthController extends Controller
             'requires_profile_setup' =>
                 $isCustomer && !$user->profile_completed,
             'must_change_password' => (bool) $user->must_change_password,
+            'password_age_days' => $user->password_age_days,
+            'password_change_recommended' => (bool) $user->password_change_recommended,
         ]);
     }
 
@@ -183,6 +393,7 @@ class AuthController extends Controller
         $user->forceFill([
             'password' => Hash::make($validated['new_password']),
             'must_change_password' => false,
+            'password_changed_at' => now(),
         ])->save();
 
         // Kill all OTHER active tokens so any compromised device is immediately logged out
@@ -327,6 +538,7 @@ class AuthController extends Controller
         $user->forceFill([
             'password' => Hash::make($validated['password']),
             'must_change_password' => false,
+            'password_changed_at' => now(),
         ])->save();
 
         // Revoke ALL active tokens across all devices immediately
@@ -417,6 +629,7 @@ class AuthController extends Controller
             'phone' => trim($validated['phone']),
             'password' => Hash::make($plainPassword),
             'must_change_password' => $autoGenerated,
+            'password_changed_at' => now(),
             'status' => 'active',
         ]);
 
@@ -447,6 +660,55 @@ class AuthController extends Controller
                 : "Primary Admin account created for {$admin->email}! You can now sign in.",
             'user' => $admin->load('role'),
         ], 201);
+    }
+
+    private function maskEmail(string $email): string
+    {
+        $parts = explode('@', trim($email));
+        if (count($parts) !== 2) {
+            return $email;
+        }
+        [$local, $domain] = $parts;
+        $len = strlen($local);
+        if ($len <= 2) {
+            return substr($local, 0, 1) . '***@' . $domain;
+        }
+        return substr($local, 0, 2) . str_repeat('*', min(5, max(2, $len - 3))) . substr($local, -1) . '@' . $domain;
+    }
+
+    private function sendTwoFactorCodeEmail(User $user, string $code): void
+    {
+        $name = e($user->full_name ?: 'User');
+        $email = e($user->email);
+        $safeCode = e($code);
+
+        Mail::send([], [], function ($message) use ($user, $name, $email, $safeCode) {
+            $message->to($user->email)
+                ->subject('HJY Trucking Services - Your 2FA Sign-In Verification Code')
+                ->html("
+                    <div style='font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 30px 24px; border: 1px solid #e2e8f0; border-radius: 14px; background-color: #ffffff;'>
+                        <div style='text-align: center; margin-bottom: 22px; padding-bottom: 14px; border-bottom: 2px solid #b91c1c;'>
+                            <h2 style='color: #b91c1c; margin: 0; font-size: 21px; font-weight: 800;'>HJY TRUCKING SERVICES</h2>
+                            <p style='color: #64748b; font-size: 12.5px; margin: 4px 0 0; font-weight: 600;'>TWO-FACTOR AUTHENTICATION (2FA)</p>
+                        </div>
+                        <p style='color: #1e293b; font-size: 15px;'>Hello <strong>{$name}</strong>,</p>
+                        <p style='color: #334155; font-size: 14px; line-height: 1.6;'>
+                            A sign-in attempt was just made for your HJY Trucking account (<strong>{$email}</strong>). Enter the 6-digit verification code below to complete your sign-in:
+                        </p>
+                        <div style='text-align: center; margin: 22px 0;'>
+                            <div style='display: inline-block; background: #eff6ff; border: 2px solid #93c5fd; border-radius: 10px; padding: 14px 28px; font-family: monospace; font-size: 30px; font-weight: 800; letter-spacing: 8px; color: #1d4ed8;'>
+                                {$safeCode}
+                            </div>
+                        </div>
+                        <p style='color: #475569; font-size: 13px; line-height: 1.6;'>
+                            This code expires in <strong>10 minutes</strong>. Never share this verification code with anyone.
+                        </p>
+                        <div style='background: #fffbeb; border-left: 4px solid #d97706; padding: 12px 14px; border-radius: 6px; margin-top: 16px; font-size: 12.5px; color: #92400e;'>
+                            <strong>Wasn't you?</strong> Someone may know your password. Do not enter this code and reset your password immediately.
+                        </div>
+                    </div>
+                ");
+        });
     }
 
     private function sendPasswordResetCodeEmail(User $user, string $code): void

@@ -32,6 +32,16 @@ function LoginPage() {
   const [forgotError, setForgotError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
 
+  // Two-Factor Authentication (Gmail 6-digit OTP) state
+  const [showTwoFactorModal, setShowTwoFactorModal] = useState(false);
+  const [twoFactorToken, setTwoFactorToken] = useState('');
+  const [twoFactorEmailMasked, setTwoFactorEmailMasked] = useState('');
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorLoading, setTwoFactorLoading] = useState(false);
+  const [twoFactorResending, setTwoFactorResending] = useState(false);
+  const [twoFactorError, setTwoFactorError] = useState('');
+  const [twoFactorInfo, setTwoFactorInfo] = useState('');
+
   // Seeder-Free Initial Admin Setup state (only visible if 0 Admins exist in DB)
   const [needsInitialAdmin, setNeedsInitialAdmin] = useState(false);
   const [showSetupModal, setShowSetupModal] = useState(false);
@@ -69,6 +79,29 @@ function LoginPage() {
 
   const togglePassword = () => setShowPassword((prev) => !prev);
 
+  const completeAuthenticatedSession = (data) => {
+    const { user, token, must_change_password } = data;
+
+    localStorage.setItem('auth_token', token);
+    localStorage.setItem('auth_user', JSON.stringify(user));
+    localStorage.setItem('auth_last_login', new Date().toISOString());
+    sessionStorage.removeItem('pw_reminder_dismissed');
+
+    // OWASP First-Login Password Rotation Enforced
+    if (must_change_password || user?.must_change_password) {
+      setTempPasswordUsed(password);
+      setShowSecuritySetup(true);
+      return;
+    }
+
+    const roleName = user?.role?.role_name || '';
+    if (roleName.toLowerCase().includes('admin')) {
+      navigate('/overview');
+    } else {
+      navigate('/dashboard');
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -76,29 +109,22 @@ function LoginPage() {
 
     try {
       const response = await api.post('/login', { email, password });
-      const { user, token, must_change_password } = response.data;
 
-      localStorage.setItem('auth_token', token);
-      localStorage.setItem('auth_user', JSON.stringify(user));
-      localStorage.setItem('auth_last_login', new Date().toISOString());
-
-      // OWASP First-Login Password Rotation Enforced
-      if (must_change_password || user?.must_change_password) {
-        setTempPasswordUsed(password);
-        setShowSecuritySetup(true);
+      if (response.data?.requires_2fa) {
+        setTwoFactorToken(response.data.two_factor_token || '');
+        setTwoFactorEmailMasked(response.data.email_masked || email);
+        setTwoFactorInfo(response.data.message || 'Enter the 6-digit code sent to your Gmail.');
+        setTwoFactorCode('');
+        setTwoFactorError('');
+        setShowTwoFactorModal(true);
         return;
       }
 
-      const roleName = user?.role?.role_name || '';
-      if (roleName.toLowerCase().includes('admin')) {
-        navigate('/overview');
-      } else {
-        navigate('/dashboard');
-      }
+      completeAuthenticatedSession(response.data);
     } catch (err) {
       if (err.response && err.response.status === 422) {
         const firstError = Object.values(err.response.data.errors || {})[0];
-        setError(firstError ? firstError[0] : 'Invalid credentials.');
+        setError(firstError ? firstError[0] : (err.response.data.message || 'Invalid credentials.'));
       } else if (err.response) {
         setError(err.response.data.message || 'Login failed. Please try again.');
       } else {
@@ -106,6 +132,47 @@ function LoginPage() {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleVerifyTwoFactor = async (e) => {
+    e.preventDefault();
+    setTwoFactorError('');
+    const cleaned = twoFactorCode.replace(/\D/g, '').trim();
+    if (cleaned.length !== 6) {
+      setTwoFactorError('Please enter the 6-digit verification code sent to your Gmail.');
+      return;
+    }
+    setTwoFactorLoading(true);
+    try {
+      const res = await api.post('/login/verify-2fa', {
+        two_factor_token: twoFactorToken,
+        code: cleaned,
+      });
+      setShowTwoFactorModal(false);
+      completeAuthenticatedSession(res.data);
+    } catch (err) {
+      const errs = err.response?.data?.errors;
+      setTwoFactorError(
+        errs ? Object.values(errs)[0][0] : (err.response?.data?.message || 'Verification failed. Please try again.')
+      );
+    } finally {
+      setTwoFactorLoading(false);
+    }
+  };
+
+  const handleResendTwoFactor = async () => {
+    if (!twoFactorToken) return;
+    setTwoFactorResending(true);
+    setTwoFactorError('');
+    try {
+      const res = await api.post('/login/resend-2fa', { two_factor_token: twoFactorToken });
+      setTwoFactorInfo(res.data?.message || 'A fresh 6-digit code has been sent to your Gmail.');
+      setTwoFactorCode('');
+    } catch (err) {
+      setTwoFactorError(err.response?.data?.message || 'Could not resend verification code.');
+    } finally {
+      setTwoFactorResending(false);
     }
   };
 
@@ -825,6 +892,188 @@ function LoginPage() {
                   style={{ flex: 1.6, padding: 10, borderRadius: 8, border: 'none', background: '#b91c1c', color: '#ffffff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
                 >
                   {setupLoading ? 'Creating Admin...' : 'Create Primary Admin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Two-Factor Authentication (Gmail 6-Digit OTP) Modal */}
+      {showTwoFactorModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 999999,
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 16,
+              maxWidth: 420,
+              width: '100%',
+              padding: '28px 26px',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ textAlign: 'center', marginBottom: 18 }}>
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: '50%',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 22,
+                  marginBottom: 12,
+                  border: '2px solid #bfdbfe',
+                }}
+              >
+                <i className="fas fa-shield-alt"></i>
+              </div>
+              <h3 style={{ margin: '0 0 6px', color: '#0f172a', fontSize: 19, fontWeight: 800 }}>
+                Two-Factor Verification
+              </h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.5 }}>
+                Enter the 6-digit security code sent to <strong>{twoFactorEmailMasked}</strong>.
+              </p>
+            </div>
+
+            {twoFactorInfo && (
+              <div
+                style={{
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1e40af',
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  fontSize: 12.5,
+                  marginBottom: 12,
+                  textAlign: 'center',
+                }}
+              >
+                {twoFactorInfo}
+              </div>
+            )}
+
+            {twoFactorError && (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#dc2626',
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  fontSize: 12.5,
+                  marginBottom: 12,
+                  textAlign: 'center',
+                }}
+              >
+                {twoFactorError}
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyTwoFactor}>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                  6-Digit Verification Code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoFocus
+                  placeholder="000000"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    border: '1.5px solid #cbd5e1',
+                    fontSize: 22,
+                    fontWeight: 800,
+                    letterSpacing: '8px',
+                    textAlign: 'center',
+                    fontFamily: 'monospace',
+                    boxSizing: 'border-box',
+                    color: '#0f172a',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <button
+                  type="button"
+                  onClick={handleResendTwoFactor}
+                  disabled={twoFactorResending || twoFactorLoading}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#1d4ed8',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: 0,
+                    textDecoration: 'underline',
+                  }}
+                >
+                  {twoFactorResending ? 'Sending new code...' : 'Resend 6-digit code'}
+                </button>
+                <span style={{ fontSize: 11.5, color: '#64748b' }}>Valid for 10 mins</span>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTwoFactorModal(false);
+                    setTwoFactorToken('');
+                    setTwoFactorCode('');
+                    setTwoFactorError('');
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: 11,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    color: '#475569',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={twoFactorLoading}
+                  style={{
+                    flex: 1.6,
+                    padding: 11,
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#b91c1c',
+                    color: '#ffffff',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {twoFactorLoading ? 'Verifying...' : 'Verify & Sign In'}
                 </button>
               </div>
             </form>

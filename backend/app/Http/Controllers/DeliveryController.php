@@ -1915,6 +1915,75 @@ class DeliveryController extends Controller
                 $this->autoIssueCollectionReceipt($delivery);
             }
         });
+
+        // Send automated Gmail milestone updates to the customer on key arrival & transit steps
+        if (in_array($status, ['arrived_pickup', 'out_for_delivery', 'arrived_dropoff'], true)) {
+            $this->sendCustomerDeliveryMilestoneEmail($delivery, $status);
+        }
+    }
+
+    private function sendCustomerDeliveryMilestoneEmail(Delivery $delivery, string $status): void
+    {
+        try {
+            $delivery->loadMissing(['request.customer', 'driver.user', 'vehicle']);
+            $customer = $delivery->request?->customer;
+            $customerEmail = $customer?->email;
+            if (empty($customerEmail)) {
+                return;
+            }
+
+            $delCode = 'DLV' . str_pad($delivery->delivery_id, 4, '0', STR_PAD_LEFT);
+            $customerName = e($customer->full_name ?: 'Valued Customer');
+            $driverName = e($delivery->driver?->user?->full_name ?: 'Assigned Driver');
+            $driverPhone = e($delivery->driver?->user?->phone ?: 'N/A');
+            $plate = e($delivery->vehicle?->plate_number ?: 'N/A');
+            $pickup = e($delivery->request?->pickup_address ?: 'Pickup Location');
+            $dropoff = e($delivery->request?->dropoff_address ?: 'Drop-off Location');
+
+            if ($status === 'arrived_pickup') {
+                $subject = "HJY Trucking - Driver Arrived at Pickup Location (#{$delCode})";
+                $badge = 'ARRIVED AT PICKUP';
+                $headline = 'Your Driver Has Arrived at the Pickup Location';
+                $body = "Driver <strong>{$driverName}</strong> (Plate: <strong>{$plate}</strong>) has arrived at <strong>{$pickup}</strong> and is ready to load your cargo. Please meet the driver or answer their call.";
+            } elseif ($status === 'out_for_delivery') {
+                $subject = "HJY Trucking - Your Cargo Is Now On Delivery (#{$delCode})";
+                $badge = 'ON DELIVERY';
+                $headline = 'Your Cargo Is Now On the Way to Drop-off';
+                $body = "Your cargo has been loaded and driver <strong>{$driverName}</strong> (Plate: <strong>{$plate}</strong>) is now navigating to <strong>{$dropoff}</strong>. Please ensure someone is ready to receive the shipment.";
+            } else {
+                $subject = "HJY Trucking - Driver Arrived at Drop-off Location (#{$delCode})";
+                $badge = 'ARRIVED AT DROP-OFF';
+                $headline = 'Your Driver Has Arrived at the Drop-off Location';
+                $body = "Driver <strong>{$driverName}</strong> (Plate: <strong>{$plate}</strong>) has arrived at <strong>{$dropoff}</strong> and is ready for cargo unloading. Please meet the driver or answer their call.";
+            }
+
+            Mail::send([], [], function ($message) use ($customerEmail, $subject, $badge, $headline, $body, $customerName, $delCode, $driverName, $driverPhone, $plate) {
+                $message->to($customerEmail)
+                    ->subject($subject)
+                    ->html("
+                        <div style='font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 14px; background-color: #ffffff;'>
+                            <div style='text-align: center; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #b91c1c;'>
+                                <h2 style='color: #b91c1c; margin: 0; font-size: 21px; font-weight: 800;'>HJY TRUCKING SERVICES</h2>
+                                <p style='color: #64748b; font-size: 12px; margin: 4px 0 0; font-weight: 700;'>{$badge} &bull; #{$delCode}</p>
+                            </div>
+                            <p style='color: #1e293b; font-size: 15px;'>Hello <strong>{$customerName}</strong>,</p>
+                            <h3 style='color: #0f172a; font-size: 16px; margin: 8px 0 10px;'>{$headline}</h3>
+                            <p style='color: #334155; font-size: 14px; line-height: 1.6;'>{$body}</p>
+                            <div style='background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin: 18px 0; font-size: 13.5px; color: #334155;'>
+                                <p style='margin: 4px 0;'><strong>Delivery Reference:</strong> #{$delCode}</p>
+                                <p style='margin: 4px 0;'><strong>Driver:</strong> {$driverName}</p>
+                                <p style='margin: 4px 0;'><strong>Driver Contact:</strong> {$driverPhone}</p>
+                                <p style='margin: 4px 0;'><strong>Truck Plate No.:</strong> {$plate}</p>
+                            </div>
+                            <p style='color: #64748b; font-size: 12.5px; margin: 0;'>You can also track live progress inside the HJY Customer Mobile App.</p>
+                            <hr style='border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;'>
+                            <p style='color: #94a3b8; font-size: 11.5px; text-align: center; margin: 0;'>HJY Trucking Services &bull; Cagayan de Oro City, Mindanao, Philippines</p>
+                        </div>
+                    ");
+            });
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("Customer milestone email failed ({$status}): " . $e->getMessage());
+        }
     }
 
     private function loadDriverDelivery(Delivery $delivery): Delivery
@@ -2480,6 +2549,90 @@ class DeliveryController extends Controller
         return response()->json([
             'message' => 'Delivery cancelled successfully.',
             'delivery' => $delivery->fresh()->load(['request.customer', 'driver.user', 'vehicle']),
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | RETURN TRUCK TO HQ DUE TO CUSTOMER NO-SHOW / UNREACHABLE (ADMIN / STAFF)
+    |--------------------------------------------------------------------------
+    */
+    public function returnToHqOnNoShow(Request $request, Delivery $delivery)
+    {
+        if (in_array($delivery->status, ['completed', 'cancelled', 'rejected', 'returning_to_hq'], true)) {
+            return response()->json([
+                'message' => "Delivery cannot be switched to Return to HQ from status '{$delivery->status}'.",
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $wasLoaded = in_array($delivery->status, ['loading_cargo', 'out_for_delivery', 'arrived_dropoff', 'unloading_cargo'], true);
+        $notes = trim((string) ($validated['notes'] ?? ''));
+        $resolutionNote = $notes !== ''
+            ? $notes
+            : ($wasLoaded
+                ? 'Customer/receiver unreachable at drop-off. Truck instructed to return cargo safely to HJY HQ warehouse for holding/redelivery.'
+                : 'Customer/contact person no-show at pickup location. Truck instructed to return to HJY HQ.');
+
+        $this->setDeliveryStatus($delivery, 'returning_to_hq');
+
+        // Resolve any open customer_no_show incident on this delivery
+        IncidentReport::where('delivery_id', $delivery->delivery_id)
+            ->where('status', '!=', 'resolved')
+            ->where(function ($q) {
+                $q->where('incident_type', 'customer_no_show')
+                    ->orWhereJsonContains('incident_types', 'customer_no_show');
+            })
+            ->update([
+                'status' => 'resolved',
+                'resolved_by' => $request->user()?->user_id,
+                'resolved_at' => now(),
+                'resolution_action' => 'return_to_hq_no_show',
+                'resolution_notes' => $resolutionNote,
+            ]);
+
+        $delivery->loadMissing(['request.customer', 'driver.user', 'vehicle']);
+        $delCode = 'DLV' . str_pad($delivery->delivery_id, 4, '0', STR_PAD_LEFT);
+        $customerEmail = $delivery->request?->customer?->email;
+
+        if (!empty($customerEmail)) {
+            try {
+                $customerName = e($delivery->request->customer->full_name ?: 'Valued Customer');
+                $safeNote = e($resolutionNote);
+                $subject = $wasLoaded
+                    ? "HJY Trucking - Cargo Returning to HQ Warehouse (Receiver Unreachable · #{$delCode})"
+                    : "HJY Trucking - Truck Returning to HQ (Pickup No-Show · #{$delCode})";
+
+                Mail::send([], [], function ($message) use ($customerEmail, $subject, $customerName, $delCode, $safeNote) {
+                    $message->to($customerEmail)
+                        ->subject($subject)
+                        ->html("
+                            <div style='font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 14px; background-color: #ffffff;'>
+                                <div style='text-align: center; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #d97706;'>
+                                    <h2 style='color: #b91c1c; margin: 0; font-size: 21px; font-weight: 800;'>HJY TRUCKING SERVICES</h2>
+                                    <p style='color: #b45309; font-size: 12px; margin: 4px 0 0; font-weight: 700;'>CUSTOMER NO-SHOW UPDATE &bull; #{$delCode}</p>
+                                </div>
+                                <p style='color: #1e293b; font-size: 15px;'>Hello <strong>{$customerName}</strong>,</p>
+                                <p style='color: #334155; font-size: 14px; line-height: 1.6;'>{$safeNote}</p>
+                                <p style='color: #475569; font-size: 13.5px; line-height: 1.6;'>Please contact HJY Trucking dispatch to arrange rescheduling or cargo claim/redelivery.</p>
+                                <hr style='border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;'>
+                                <p style='color: #94a3b8; font-size: 11.5px; text-align: center; margin: 0;'>HJY Trucking Services &bull; Cagayan de Oro City, Mindanao, Philippines</p>
+                            </div>
+                        ");
+                });
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed sending no-show return-to-HQ email: ' . $e->getMessage());
+            }
+        }
+
+        return response()->json([
+            'message' => $wasLoaded
+                ? "Delivery #{$delCode} switched to Returning to HQ (Cargo Onboard for Warehouse Holding)."
+                : "Delivery #{$delCode} switched to Returning to HQ due to Customer No-Show.",
+            'delivery' => $delivery->fresh()->load(['request.customer', 'driver.user', 'vehicle', 'incidents']),
         ]);
     }
 

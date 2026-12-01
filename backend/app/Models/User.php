@@ -29,6 +29,8 @@ class User extends Authenticatable
         'password',
         'status',
         'must_change_password',
+        'two_factor_enabled',
+        'password_changed_at',
         'verification_code',
         'verification_code_expires_at',
     ];
@@ -36,7 +38,23 @@ class User extends Authenticatable
     protected $appends = [
         'profile_photo_url',
         'profile_completed',
+        'password_age_days',
+        'password_change_recommended',
     ];
+
+    public function getPasswordAgeDaysAttribute(): int
+    {
+        $reference = $this->password_changed_at ?: $this->created_at;
+        if (!$reference) {
+            return 0;
+        }
+        return max(0, (int) $reference->diffInDays(now()));
+    }
+
+    public function getPasswordChangeRecommendedAttribute(): bool
+    {
+        return $this->password_age_days >= 30;
+    }
 
     public function getProfileCompletedAttribute(): bool
     {
@@ -71,6 +89,8 @@ class User extends Authenticatable
         'verification_code_expires_at' => 'datetime',
         'password' => 'hashed',
         'must_change_password' => 'boolean',
+        'two_factor_enabled' => 'boolean',
+        'password_changed_at' => 'datetime',
     ];
 
     public function role()

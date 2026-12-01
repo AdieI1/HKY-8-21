@@ -55,6 +55,12 @@ const ISSUE_TYPES = [
     iconName: "package-variant-closed-remove",
   },
   {
+    id: "customer_no_show",
+    label: "Customer No-Show / Unreachable",
+    iconFamily: "MaterialCommunityIcons",
+    iconName: "account-off",
+  },
+  {
     id: "road_issue",
     label: "Road / Route Issue",
     iconFamily: "MaterialCommunityIcons",

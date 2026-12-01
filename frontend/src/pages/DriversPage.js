@@ -238,6 +238,8 @@ function DriversPage() {
   const [drivers, setDrivers] = useState([]);
   const [driverLeaves, setDriverLeaves] = useState([]);
   const [incidents, setIncidents] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [showDriverReviews, setShowDriverReviews] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [currentDate, setCurrentDate] = useState('');
@@ -383,16 +385,18 @@ function DriversPage() {
       setLoadError('');
     }
     try {
-      const [driversRes, incidentsRes, leavesRes, usersRes] = await Promise.all([
+      const [driversRes, incidentsRes, leavesRes, reviewsRes, usersRes] = await Promise.all([
         api.get('/drivers', { skipCache: true }),
         api.get('/incident-reports', { skipCache: true }),
         api.get('/driver-leaves', { skipCache: true }).catch(() => ({ data: [] })),
+        api.get('/reviews', { skipCache: true }).catch(() => ({ data: [] })),
         isSilent ? Promise.resolve(null) : api.get('/users').catch(() => ({ data: [] })),
       ]);
       const freshDrivers = Array.isArray(driversRes.data) ? driversRes.data : [];
       setDrivers(freshDrivers);
       setIncidents(incidentsRes.data);
       setDriverLeaves(Array.isArray(leavesRes.data) ? leavesRes.data : []);
+      setReviews(Array.isArray(reviewsRes.data) ? reviewsRes.data : []);
       setDetailsDriver((prev) => {
         if (!prev?.driver_id) return prev;
         return freshDrivers.find((d) => d.driver_id === prev.driver_id) || prev;
@@ -1033,6 +1037,7 @@ function DriversPage() {
 
   const openDetails = async (driver) => {
     setDetailsDriver(driver);
+    setShowDriverReviews(false);
     setDriverDeliveryFilter('all');
     setDriverDeliveryPage(1);
     setShowDetailsModal(true);
@@ -2011,17 +2016,126 @@ function DriversPage() {
                   <h3 className="driver-profile-name">{detailsDriver.user?.full_name || '—'}</h3>
                   <div className="driver-profile-id">{driverCode(detailsDriver.driver_id)}</div>
 
-                  <div className="driver-profile-rating">
-                    <div className="rating-stars">
-                      <i className="fas fa-star"></i>
-                      <i className="fas fa-star"></i>
-                      <i className="fas fa-star"></i>
-                      <i className="fas fa-star"></i>
-                      <i className="fas fa-star"></i>
-                    </div>
-                    <span className="rating-score">5</span>
-                    <span className="rating-reviews">(12 Reviews)</span>
-                  </div>
+                  {(() => {
+                    const driverReviews = reviews.filter(
+                      (r) =>
+                        Number(r.delivery?.driver_id) === Number(detailsDriver.driver_id) &&
+                        Number(r.driver_rating ?? r.overall_rating) > 0
+                    );
+                    const reviewCount = driverReviews.length;
+                    const avgRating =
+                      reviewCount > 0
+                        ? driverReviews.reduce((sum, r) => sum + Number(r.driver_rating ?? r.overall_rating ?? 0), 0) / reviewCount
+                        : 0;
+                    const roundedDisplay = reviewCount > 0 ? (Number.isInteger(avgRating) ? String(avgRating) : avgRating.toFixed(1)) : '—';
+
+                    return (
+                      <>
+                        <div className="driver-profile-rating">
+                          <div className="rating-stars">
+                            {[1, 2, 3, 4, 5].map((star) => {
+                              if (avgRating >= star) {
+                                return <i key={star} className="fas fa-star" style={{ color: '#f59e0b' }}></i>;
+                              }
+                              if (avgRating >= star - 0.5) {
+                                return <i key={star} className="fas fa-star-half-alt" style={{ color: '#f59e0b' }}></i>;
+                              }
+                              return <i key={star} className="far fa-star" style={{ color: '#cbd5e1' }}></i>;
+                            })}
+                          </div>
+                          <span className="rating-score">{roundedDisplay}</span>
+                          {reviewCount > 0 ? (
+                            <button
+                              type="button"
+                              className="rating-reviews"
+                              onClick={() => setShowDriverReviews((prev) => !prev)}
+                              title="Click to view customer reviews for this driver"
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                color: '#2563eb',
+                                textDecoration: 'underline',
+                                fontWeight: 600,
+                              }}
+                            >
+                              ({reviewCount} {reviewCount === 1 ? 'Review' : 'Reviews'})
+                            </button>
+                          ) : (
+                            <span className="rating-reviews">(No reviews yet)</span>
+                          )}
+                        </div>
+
+                        {showDriverReviews && reviewCount > 0 && (
+                          <div
+                            style={{
+                              width: '100%',
+                              marginTop: 8,
+                              marginBottom: 12,
+                              background: '#f8fafc',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: 10,
+                              padding: 10,
+                              maxHeight: 200,
+                              overflowY: 'auto',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                              <span style={{ fontSize: 11.5, fontWeight: 800, color: '#0f172a', textTransform: 'uppercase' }}>
+                                Customer Reviews ({reviewCount})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowDriverReviews(false)}
+                                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 12 }}
+                              >
+                                <i className="fas fa-times"></i>
+                              </button>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                              {driverReviews.map((rev) => {
+                                const score = Number(rev.driver_rating ?? rev.overall_rating ?? 0);
+                                const customerName =
+                                  rev.customer?.full_name ||
+                                  rev.delivery?.request?.customer?.full_name ||
+                                  'Customer';
+                                return (
+                                  <div
+                                    key={rev.review_id || `${rev.delivery_id}-${rev.created_at}`}
+                                    style={{
+                                      background: '#ffffff',
+                                      border: '1px solid #e2e8f0',
+                                      borderRadius: 8,
+                                      padding: '8px 10px',
+                                      fontSize: 12,
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                      <strong style={{ color: '#1e293b', fontSize: 12 }}>{customerName}</strong>
+                                      <span style={{ color: '#f59e0b', fontWeight: 700, fontSize: 11.5 }}>
+                                        {'★'.repeat(Math.round(score))} {score}/5
+                                      </span>
+                                    </div>
+                                    {rev.comments && (
+                                      <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 11.5, lineHeight: 1.4 }}>
+                                        &ldquo;{rev.comments}&rdquo;
+                                      </p>
+                                    )}
+                                    <div style={{ marginTop: 4, fontSize: 10.5, color: '#94a3b8' }}>
+                                      {rev.delivery_id ? `DLV${String(rev.delivery_id).padStart(4, '0')} · ` : ''}
+                                      {formatDate(rev.created_at)}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   <div className="driver-profile-meta-list">
                     <div className="driver-profile-meta-item">

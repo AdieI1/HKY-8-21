@@ -3,19 +3,178 @@ import { Link } from 'react-router-dom';
 import api from '../api/api-client';
 import reverb from '../utils/reverb';
 
+const SOUND_URL = '/sounds/notificationsound.mp3';
+const SOUND_MUTE_KEY = 'hjy_notif_sound_muted';
+const PROFILE_SOUND_KEY = 'pref_sound';
+
+function isSoundMuted() {
+  if (typeof window === 'undefined') return false;
+  return (
+    localStorage.getItem(SOUND_MUTE_KEY) === '1' ||
+    localStorage.getItem(PROFILE_SOUND_KEY) === 'false'
+  );
+}
+
+// Module-level audio cache & tracker so switching pages never reloads MP3 or replays old alerts
+let sharedAudioCtx = null;
+let decodedBuffer = null;
+let trimStartSeconds = 0;
+let bufferLoadingPromise = null;
+let fallbackAudioEl = null;
+let hasInitializedNotifications = false;
+let lastSeenTopId = null;
+let lastPlayedAt = 0;
+
+function getAudioContext() {
+  if (typeof window === 'undefined') return null;
+  if (!sharedAudioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+  }
+  return sharedAudioCtx;
+}
+
+function findLeadingSilenceOffset(audioBuffer) {
+  try {
+    const sampleRate = audioBuffer.sampleRate || 44100;
+    const channelCount = audioBuffer.numberOfChannels || 1;
+    const length = audioBuffer.length || 0;
+    const threshold = 0.015; // Detects first audible waveform sample
+
+    for (let i = 0; i < length; i += 32) {
+      for (let ch = 0; ch < channelCount; ch++) {
+        if (Math.abs(audioBuffer.getChannelData(ch)[i]) > threshold) {
+          // Back off 15ms so the attack of the chime isn't clipped
+          return Math.max(0, i / sampleRate - 0.015);
+        }
+      }
+    }
+  } catch {
+    // fallback to 0 offset
+  }
+  return 0;
+}
+
+async function preloadNotificationSound() {
+  if (typeof window === 'undefined') return;
+
+  if (!fallbackAudioEl) {
+    fallbackAudioEl = new Audio(SOUND_URL);
+    fallbackAudioEl.preload = 'auto';
+  }
+
+  if (decodedBuffer || bufferLoadingPromise) {
+    return bufferLoadingPromise;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  bufferLoadingPromise = fetch(SOUND_URL)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((arr) => (arr ? ctx.decodeAudioData(arr) : null))
+    .then((buf) => {
+      if (buf) {
+        decodedBuffer = buf;
+        trimStartSeconds = findLeadingSilenceOffset(buf);
+      }
+    })
+    .catch(() => {
+      // Fallback HTMLAudioElement will be used
+    });
+
+  return bufferLoadingPromise;
+}
+
+function playNotificationSound(force = false) {
+  if (typeof window === 'undefined') return;
+  if (!force && isSoundMuted()) return;
+
+  const now = Date.now();
+  if (!force && now - lastPlayedAt < 1000) return;
+  lastPlayedAt = now;
+
+  try {
+    const ctx = getAudioContext();
+    if (ctx && decodedBuffer) {
+      const startPlay = () => {
+        const src = ctx.createBufferSource();
+        src.buffer = decodedBuffer;
+        src.connect(ctx.destination);
+        src.start(0, trimStartSeconds);
+      };
+      if (ctx.state === 'suspended') {
+        ctx.resume().then(startPlay).catch(() => {});
+      } else {
+        startPlay();
+      }
+      return;
+    }
+
+    // Fallback to preloaded HTML5 Audio element if buffer is still decoding
+    const audio = fallbackAudioEl || new Audio(SOUND_URL);
+    audio.currentTime = trimStartSeconds || 0;
+    audio.play().catch(() => {});
+  } catch {
+    // Ignore autoplay restrictions before first user interaction
+  }
+}
+
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [markingRead, setMarkingRead] = useState(false);
+  const [muted, setMuted] = useState(() => isSoundMuted());
   const panelRef = useRef(null);
+
+  // Keep mute icon in sync if toggled from Profile Quick Settings
+  useEffect(() => {
+    const syncMute = () => setMuted(isSoundMuted());
+    window.addEventListener('hjy:sound-pref-changed', syncMute);
+    window.addEventListener('storage', syncMute);
+    return () => {
+      window.removeEventListener('hjy:sound-pref-changed', syncMute);
+      window.removeEventListener('storage', syncMute);
+    };
+  }, []);
+
+  // Preload & unlock audio context on first user click/keypress for zero-latency playback
+  useEffect(() => {
+    preloadNotificationSound();
+    const unlock = () => {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      preloadNotificationSound();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const loadNotifications = useCallback(async () => {
     try {
       const res = await api.get('/notifications', { skipCache: true });
       const list = res.data.notifications || [];
+      const newUnread = res.data.unread_count || 0;
+      const topId = list.length > 0 ? list[0].id : null;
+
+      // Play sound ONLY when a newer unread notification arrives after initial load (including 0 -> 1)
+      if (hasInitializedNotifications && topId !== null && topId !== lastSeenTopId && !list[0].is_read) {
+        playNotificationSound();
+      }
+      hasInitializedNotifications = true;
+      lastSeenTopId = topId;
+
       setNotifications(list);
-      setUnreadCount(res.data.unread_count || 0);
+      setUnreadCount(newUnread);
       window.dispatchEvent(new CustomEvent('hjy:notifications-updated', { detail: { notifications: list } }));
     } catch (err) {
       // Fallback silently if unauthenticated or network issue
@@ -111,6 +270,20 @@ export default function NotificationBell() {
 
   const handleToggleBell = () => {
     setOpen((prev) => !prev);
+  };
+
+  const handleToggleMute = (e) => {
+    e?.stopPropagation();
+    setMuted((prev) => {
+      const next = !prev;
+      localStorage.setItem(SOUND_MUTE_KEY, next ? '1' : '0');
+      localStorage.setItem(PROFILE_SOUND_KEY, next ? 'false' : 'true');
+      window.dispatchEvent(new CustomEvent('hjy:sound-pref-changed'));
+      if (!next) {
+        playNotificationSound(true);
+      }
+      return next;
+    });
   };
 
   const formatTime = (timeStr) => {
@@ -223,28 +396,50 @@ export default function NotificationBell() {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleMarkAllRead}
-              disabled={unreadCount === 0 || markingRead}
-              title="Mark all notifications as read"
-              style={{
-                border: unreadCount === 0 ? '1px solid #e2e8f0' : '1px solid #bfdbfe',
-                background: unreadCount === 0 ? '#f8fafc' : '#eff6ff',
-                color: unreadCount === 0 ? '#94a3b8' : '#1d4ed8',
-                fontSize: '11px',
-                fontWeight: 700,
-                padding: '4px 10px',
-                borderRadius: '999px',
-                cursor: unreadCount === 0 || markingRead ? 'not-allowed' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-              }}
-            >
-              <i className="fas fa-check-double" style={{ fontSize: '10px' }}></i>
-              {markingRead ? 'Updating...' : 'Mark as Read'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                title={muted ? 'Unmute notification sound (plays preview)' : 'Mute notification sound'}
+                style={{
+                  border: '1px solid #e2e8f0',
+                  background: muted ? '#f8fafc' : '#fef2f2',
+                  color: muted ? '#94a3b8' : '#dc2626',
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '12px',
+                }}
+              >
+                <i className={muted ? 'fas fa-volume-mute' : 'fas fa-volume-up'}></i>
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkAllRead}
+                disabled={unreadCount === 0 || markingRead}
+                title="Mark all notifications as read"
+                style={{
+                  border: unreadCount === 0 ? '1px solid #e2e8f0' : '1px solid #bfdbfe',
+                  background: unreadCount === 0 ? '#f8fafc' : '#eff6ff',
+                  color: unreadCount === 0 ? '#94a3b8' : '#1d4ed8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  cursor: unreadCount === 0 || markingRead ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <i className="fas fa-check-double" style={{ fontSize: '10px' }}></i>
+                {markingRead ? 'Updating...' : 'Mark as Read'}
+              </button>
+            </div>
           </div>
 
           {/* List */}
