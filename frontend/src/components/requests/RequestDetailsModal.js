@@ -257,6 +257,54 @@ export default function RequestDetailsModal({
                   )}
                 </span>
               </div>
+              {(selectedRequest.driver_notes || selectedRequest.location_photo_url) && (
+                <div
+                  style={{
+                    marginTop: '10px',
+                    marginBottom: '10px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    background: '#fffbeb',
+                    border: '1px solid #fcd34d',
+                  }}
+                >
+                  <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <i className="fas fa-sticky-note"></i>
+                    <span>Driver Notes &amp; Location Photo</span>
+                  </div>
+                  {selectedRequest.driver_notes && (
+                    <div style={{ fontSize: '13px', color: '#451a03', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                      {selectedRequest.driver_notes}
+                    </div>
+                  )}
+                  {selectedRequest.location_photo_url && (
+                    <div style={{ marginTop: selectedRequest.driver_notes ? '8px' : '4px' }}>
+                      <a
+                        href={selectedRequest.location_photo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'inline-block', textDecoration: 'none' }}
+                      >
+                        <img
+                          src={selectedRequest.location_photo_url}
+                          alt="Customer location landmark"
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: '160px',
+                            borderRadius: '6px',
+                            border: '1px solid #fde68a',
+                            display: 'block',
+                            objectFit: 'cover',
+                          }}
+                        />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '11.5px', fontWeight: 700, color: '#1d4ed8' }}>
+                          <i className="fas fa-external-link-alt"></i> Open full location photo
+                        </span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="request-info-item"><span className="request-label">Distance:</span><span className="request-value">{selectedRequest.distance_km ? `${selectedRequest.distance_km} km` : '—'}</span></div>
               {Number(selectedRequest.vip_voucher_amount || 0) > 0 && (
                 <div className="request-info-item">

@@ -274,6 +274,55 @@ export default function DispatchTicketPanel({
                 />
               </div>
 
+              {(selectedDelivery.request?.driver_notes || selectedDelivery.request?.location_photo_url) && (
+                <div
+                  className="tt-field tt-full"
+                  style={{
+                    marginTop: '10px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    background: '#fffbeb',
+                    border: '1px solid #fcd34d',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#b45309', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <i className="fas fa-sticky-note"></i>
+                    <span>Driver Notes from Customer</span>
+                  </div>
+                  {selectedDelivery.request?.driver_notes && (
+                    <div style={{ fontSize: '12.5px', color: '#451a03', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                      {selectedDelivery.request.driver_notes}
+                    </div>
+                  )}
+                  {selectedDelivery.request?.location_photo_url && (
+                    <div style={{ marginTop: selectedDelivery.request?.driver_notes ? '8px' : '4px' }}>
+                      <a
+                        href={selectedDelivery.request.location_photo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'inline-block', textDecoration: 'none' }}
+                      >
+                        <img
+                          src={selectedDelivery.request.location_photo_url}
+                          alt="Customer location landmark"
+                          style={{
+                            maxWidth: '100%',
+                            maxHeight: '130px',
+                            borderRadius: '6px',
+                            border: '1px solid #fde68a',
+                            display: 'block',
+                            objectFit: 'cover',
+                          }}
+                        />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '11.5px', fontWeight: 700, color: '#1d4ed8' }}>
+                          <i className="fas fa-external-link-alt"></i> Open full location photo
+                        </span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{ marginTop: '10px' }}>
                 <AssignMap
                   pickupAddress={selectedDelivery.request?.pickup_address}

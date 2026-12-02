@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { Alert, Dimensions, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import * as ImagePicker from "expo-image-picker";
+import { Alert, Dimensions, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { getFleetAvailabilityForecast } from "../../services/api";
 import { useTheme } from "../../context/ThemeContext";
 
@@ -15,9 +16,52 @@ export default function DeliverySection({
   receiverName,
   receiverPhone,
   onReceiverChange,
+  driverNotes,
+  locationPhoto,
+  onDriverNotesChange,
+  onLocationPhotoChange,
 }) {
   const { isDark, colors } = useTheme();
   const [forecast, setForecast] = useState(null);
+
+  const pickLocationPhoto = async (source) => {
+    try {
+      const options = {
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        quality: 1,
+        base64: false,
+        exif: false,
+      };
+      let result;
+      if (source === "camera") {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert("Camera Permission Needed", "Please allow camera access to take a location photo.");
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync(options);
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert("Gallery Permission Needed", "Please allow photo library access to choose a location photo.");
+          return;
+        }
+        result = await ImagePicker.launchImageLibraryAsync(options);
+      }
+
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        const asset = result.assets[0];
+        onLocationPhotoChange?.({
+          uri: asset.uri,
+          fileName: asset.fileName || `location-${Date.now()}.jpg`,
+          mimeType: asset.mimeType || "image/jpeg",
+        });
+      }
+    } catch (err) {
+      Alert.alert("Photo Error", err?.message || "Could not select location photo.");
+    }
+  };
 
   useEffect(() => {
     getFleetAvailabilityForecast()
@@ -342,6 +386,104 @@ export default function DeliverySection({
               onChangeText={(text) => onScheduleChange?.({ ...schedule, timeSlot: text })}
             />
           </View>
+        </View>
+      )}
+
+      {/* Driver Notes & Location Photo (Optional) */}
+      <Text style={[styles.title, { marginTop: 12 }]}>Driver Notes &amp; Location Photo</Text>
+      <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+      <Text style={[styles.label, { color: colors.textMuted }]}>
+        Notes for Driver (Optional — landmarks, gate color, access tips)
+      </Text>
+      <View
+        style={[
+          styles.input,
+          {
+            backgroundColor: colors.inputBg,
+            borderColor: colors.inputBorder,
+            borderWidth: isDark ? 1 : 0,
+            paddingVertical: 10,
+          },
+        ]}
+      >
+        <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+          <Ionicons name="document-text-outline" size={18} color="#E53935" style={{ marginTop: 2 }} />
+          <TextInput
+            style={[styles.text, { color: colors.text, minHeight: 58, textAlignVertical: "top" }]}
+            placeholder="e.g. Blue warehouse gate beside Petron, ring guard bell #2, enter from North Ave..."
+            placeholderTextColor={colors.textSubtle}
+            multiline
+            maxLength={500}
+            value={driverNotes || ""}
+            onChangeText={(val) => onDriverNotesChange?.(val)}
+          />
+        </View>
+      </View>
+
+      <Text style={[styles.label, { color: colors.textMuted }]}>
+        Location / Landmark Photo (Optional)
+      </Text>
+      {locationPhoto?.uri ? (
+        <View
+          style={{
+            borderRadius: 10,
+            overflow: "hidden",
+            borderWidth: 1,
+            borderColor: colors.cardBorder || "#E5E7EB",
+            backgroundColor: colors.inputBg,
+            marginBottom: 8,
+          }}
+        >
+          <Image
+            source={{ uri: locationPhoto.uri }}
+            style={{ width: "100%", height: 150, resizeMode: "cover" }}
+          />
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+              Location photo attached
+            </Text>
+            <TouchableOpacity
+              onPress={() => onLocationPhotoChange?.(null)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 6,
+                backgroundColor: "#FEE2E2",
+              }}
+            >
+              <Ionicons name="trash-outline" size={14} color="#DC2626" />
+              <Text style={{ fontSize: 12, fontWeight: "700", color: "#DC2626" }}>Remove</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.toggleRow}>
+          <TouchableOpacity
+            style={[styles.toggleBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
+            onPress={() => pickLocationPhoto("camera")}
+          >
+            <Ionicons name="camera-outline" size={16} color="#E53935" />
+            <Text style={[styles.toggleBtnText, { color: colors.text }]}>Take Photo</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.toggleBtn, { backgroundColor: colors.inputBg, borderColor: colors.cardBorder }]}
+            onPress={() => pickLocationPhoto("gallery")}
+          >
+            <Ionicons name="image-outline" size={16} color="#E53935" />
+            <Text style={[styles.toggleBtnText, { color: colors.text }]}>Choose Photo</Text>
+          </TouchableOpacity>
         </View>
       )}
 

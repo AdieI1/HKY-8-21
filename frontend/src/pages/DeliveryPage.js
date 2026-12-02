@@ -1447,6 +1447,55 @@ function DeliveryPage() {
                 )}
               </div>
 
+              {(selectedDelivery.request?.driver_notes || selectedDelivery.request?.location_photo_url) && (
+                <div
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderLeft: '3px solid #f59e0b',
+                    borderRadius: '8px',
+                    padding: '10px 12px',
+                    margin: '8px 0',
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '5px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <i className="fas fa-sticky-note"></i>
+                    <span>Driver Notes from Customer</span>
+                  </div>
+                  {selectedDelivery.request?.driver_notes && (
+                    <div style={{ fontSize: '12.5px', color: '#f8fafc', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                      {selectedDelivery.request.driver_notes}
+                    </div>
+                  )}
+                  {selectedDelivery.request?.location_photo_url && (
+                    <div style={{ marginTop: selectedDelivery.request?.driver_notes ? '8px' : '4px' }}>
+                      <a
+                        href={selectedDelivery.request.location_photo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'inline-block', textDecoration: 'none', width: '100%' }}
+                      >
+                        <img
+                          src={selectedDelivery.request.location_photo_url}
+                          alt="Customer location landmark"
+                          style={{
+                            width: '100%',
+                            maxHeight: '140px',
+                            objectFit: 'cover',
+                            borderRadius: '6px',
+                            border: '1px solid rgba(255, 255, 255, 0.16)',
+                            display: 'block',
+                          }}
+                        />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '5px', fontSize: '11.5px', fontWeight: 700, color: '#38bdf8' }}>
+                          <i className="fas fa-external-link-alt"></i> View full location photo
+                        </span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {selectedDelivery.request?.service_type && selectedDelivery.request.service_type !== 'standard' && (
                 <div className="panel-detail">
                   <span className="panel-detail-label">Service Type:</span>

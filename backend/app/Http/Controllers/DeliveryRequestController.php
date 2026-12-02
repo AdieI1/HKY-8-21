@@ -95,6 +95,8 @@ class DeliveryRequestController extends Controller
             'dropoff_address' => 'nullable|string',
             'receiver_name' => 'nullable|string|max:100',
             'receiver_phone' => ['nullable', 'string', 'regex:/^09\d{9}$/'],
+            'driver_notes' => 'nullable|string|max:1000',
+            'location_photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,gif,heic|max:10240',
             'distance_km' => 'nullable|numeric',
             'total_price' => 'nullable|numeric',
             'payment_term' => 'nullable|in:downpayment,full',
@@ -126,6 +128,16 @@ class DeliveryRequestController extends Controller
         } elseif ($request->filled('item_permit')) {
             $data['item_permit_path'] = $this->storePermitFile($request->input('item_permit'));
         }
+
+        if ($request->hasFile('location_photo')) {
+            $data['location_photo_path'] = $request->file('location_photo')
+                ->store('location-photos', 'public');
+        }
+        if (array_key_exists('driver_notes', $data)) {
+            $trimmed = trim((string) ($data['driver_notes'] ?? ''));
+            $data['driver_notes'] = $trimmed !== '' ? $trimmed : null;
+        }
+        unset($data['location_photo']);
 
         return DeliveryRequest::create($data);
     }
@@ -160,6 +172,8 @@ class DeliveryRequestController extends Controller
             'dropoff_lng' => 'nullable|numeric',
             'receiver_name' => 'nullable|string|max:100',
             'receiver_phone' => ['nullable', 'string', 'regex:/^09\d{9}$/'],
+            'driver_notes' => 'nullable|string|max:1000',
+            'location_photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,gif,heic|max:10240',
             'distance_km' => 'nullable|numeric',
             'total_price' => 'nullable|numeric',
             'payment_term' => 'nullable|in:downpayment,full',
@@ -223,6 +237,12 @@ class DeliveryRequestController extends Controller
                 $permitPath = $this->storePermitFile($request->input('item_permit'));
             }
 
+            $locationPhotoPath = null;
+            if ($request->hasFile('location_photo')) {
+                $locationPhotoPath = $request->file('location_photo')->store('location-photos', 'public');
+            }
+            $trimmedDriverNotes = trim((string) ($request->input('driver_notes') ?? ''));
+
             $totalPrice = $request->total_price;
             if ($totalPrice === null || $totalPrice === '') {
                 $setting = SystemSetting::getSettings();
@@ -251,6 +271,8 @@ class DeliveryRequestController extends Controller
                 'dropoff_lng' => $request->dropoff_lng,
                 'receiver_name' => $request->receiver_name,
                 'receiver_phone' => $request->receiver_phone,
+                'driver_notes' => $trimmedDriverNotes !== '' ? $trimmedDriverNotes : null,
+                'location_photo_path' => $locationPhotoPath,
                 'distance_km' => $request->distance_km,
                 'total_price' => $totalPrice,
                 'payment_term' => $request->payment_term,
@@ -367,6 +389,8 @@ class DeliveryRequestController extends Controller
             'dropoff_lng' => "$fieldRule|numeric|between:-180,180",
             'receiver_name' => 'nullable|string|max:100',
             'receiver_phone' => ['nullable', 'string', 'regex:/^09\d{9}$/'],
+            'driver_notes' => 'nullable|string|max:1000',
+            'location_photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,gif,heic|max:10240',
             'distance_km' => 'nullable|numeric|min:0',
             'total_price' => 'nullable|numeric|min:0',
             'payment_term' => "$fieldRule|in:downpayment,full",
@@ -397,7 +421,7 @@ class DeliveryRequestController extends Controller
             ], 422);
         }
 
-        unset($validated['payment_receipt'], $validated['is_draft'], $validated['apply_vip_voucher']);
+        unset($validated['payment_receipt'], $validated['location_photo'], $validated['is_draft'], $validated['apply_vip_voucher']);
 
         $setting = SystemSetting::getSettings();
         $subtotal = round(
@@ -444,6 +468,15 @@ class DeliveryRequestController extends Controller
             $validated['item_permit_path'] = $this->storePermitFile($request->file('item_permit'));
         } elseif ($request->filled('item_permit')) {
             $validated['item_permit_path'] = $this->storePermitFile($request->input('item_permit'));
+        }
+
+        if ($request->hasFile('location_photo')) {
+            $validated['location_photo_path'] = $request->file('location_photo')
+                ->store('location-photos', 'public');
+        }
+        if (array_key_exists('driver_notes', $validated)) {
+            $trimmedNotes = trim((string) ($validated['driver_notes'] ?? ''));
+            $validated['driver_notes'] = $trimmedNotes !== '' ? $trimmedNotes : null;
         }
 
         $validated['is_scheduled'] = $request->boolean('is_scheduled');

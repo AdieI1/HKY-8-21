@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect } from "@react-navigation/native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
 import NavigationInfoSheet from "../../components/navigation/NavigationInfoSheet";
@@ -72,15 +73,86 @@ export default function Navigation() {
   const navigationStateRef = useRef(navigationState);
   navigationStateRef.current = navigationState;
   const hqArrivalTriggeredRef = useRef(false);
+  const initialLoadedRef = useRef(false);
+  const returnToHqNotifiedRef = useRef(false);
+  const cancelledHandledRef = useRef(false);
+
+  const applySyncedDelivery = useCallback(
+    (data, { isInitial = false } = {}) => {
+      if (!data) return;
+      setBackendDelivery(data);
+
+      const serverStatus = String(data.status || "").toLowerCase();
+      const mappedState = statusToNavigationState(serverStatus, data);
+
+      if (isInitial) {
+        initialLoadedRef.current = true;
+        if (mappedState === "returning_to_hq") {
+          returnToHqNotifiedRef.current = true;
+        }
+        setNavigationState(mappedState);
+        return;
+      }
+
+      if (serverStatus === "cancelled" || serverStatus === "rejected") {
+        if (!cancelledHandledRef.current) {
+          cancelledHandledRef.current = true;
+          clearActiveAcceptedDeliveryId().catch(() => {});
+          Alert.alert(
+            "Delivery Cancelled",
+            "This delivery has been cancelled by dispatch. Returning to Home.",
+            [
+              {
+                text: "OK",
+                onPress: () => router.replace("/(tabs)/home"),
+              },
+            ]
+          );
+        }
+        return;
+      }
+
+      // Live override: Dispatch switched trip to Return to HQ (e.g. Customer No-Show)
+      if (
+        mappedState === "returning_to_hq" &&
+        navigationStateRef.current !== "returning_to_hq" &&
+        navigationStateRef.current !== "completed"
+      ) {
+        setIsPodOpen(false);
+        setNavigationState("returning_to_hq");
+        const hasPod = Boolean(data.proof_of_delivery_path || data.proof_of_delivery_url);
+        if (!hasPod && !returnToHqNotifiedRef.current) {
+          returnToHqNotifiedRef.current = true;
+          Alert.alert(
+            "Return to HQ Instructed",
+            "Dispatch has switched this trip to Return to HQ (Customer No-Show). Loading/unloading steps have been skipped — follow the route back to HJY Headquarters."
+          );
+        }
+        return;
+      }
+
+      if (
+        mappedState === "completed" &&
+        navigationStateRef.current !== "completed"
+      ) {
+        setIsPodOpen(false);
+        setNavigationState("completed");
+      }
+    },
+    [router]
+  );
 
   useEffect(() => {
     let active = true;
+    initialLoadedRef.current = false;
+    returnToHqNotifiedRef.current = false;
+    cancelledHandledRef.current = false;
+    hqArrivalTriggeredRef.current = false;
 
     getDelivery(deliveryId)
       .then((data) => {
         if (!active) return;
-        setBackendDelivery(data);
-        setNavigationState(statusToNavigationState(data.status, data));
+        applySyncedDelivery(data, { isInitial: true });
       })
       .catch((error) => {
         Alert.alert(
@@ -96,7 +168,40 @@ export default function Navigation() {
     return () => {
       active = false;
     };
-  }, [deliveryId, router]);
+  }, [deliveryId, router, applySyncedDelivery]);
+
+  // Live 5-second + on-focus sync so Dispatch Return-to-HQ (No-Show) reroutes immediately
+  useFocusEffect(
+    useCallback(() => {
+      if (!deliveryId) return undefined;
+      let active = true;
+
+      const pollStatus = () => {
+        if (
+          !active ||
+          !initialLoadedRef.current ||
+          navigationStateRef.current === "completed" ||
+          cancelledHandledRef.current
+        ) {
+          return;
+        }
+        getDelivery(deliveryId)
+          .then((data) => {
+            if (!active) return;
+            applySyncedDelivery(data, { isInitial: false });
+          })
+          .catch(() => {});
+      };
+
+      pollStatus();
+      const interval = setInterval(pollStatus, 5000);
+
+      return () => {
+        active = false;
+        clearInterval(interval);
+      };
+    }, [deliveryId, applySyncedDelivery])
+  );
 
   const delivery = useMemo(() => {
     if (!backendDelivery) return null;
@@ -137,6 +242,8 @@ export default function Navigation() {
       clientName: customer.full_name || customer.name || request.receiver_name || "",
       receiverName: request.receiver_name || null,
       receiverPhone: request.receiver_phone || null,
+      driverNotes: request.driver_notes || null,
+      locationPhotoUrl: request.location_photo_url || null,
       weight: request.weight ? `${request.weight}kg` : "",
       pickup:
         backendDelivery.is_relief && backendDelivery.cargo_loaded && backendDelivery.relief_origin_address

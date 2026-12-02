@@ -294,10 +294,18 @@ export const createDeliveryRequest = async (payload) => {
   const form = new FormData();
 
   Object.entries(payload).forEach(([key, value]) => {
-    if (key !== "payment_receipt" && key !== "item_permit" && value !== null && value !== undefined) {
+    if (key !== "payment_receipt" && key !== "item_permit" && key !== "location_photo" && value !== null && value !== undefined) {
       form.append(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
     }
   });
+
+  if (payload.location_photo?.uri && !/^https?:\/\//i.test(String(payload.location_photo.uri))) {
+    form.append("location_photo", {
+      uri: payload.location_photo.uri,
+      name: payload.location_photo.fileName || "location-photo.jpg",
+      type: payload.location_photo.mimeType || "image/jpeg",
+    });
+  }
 
   if (payload.payment_receipt?.uri) {
     form.append("payment_receipt", {

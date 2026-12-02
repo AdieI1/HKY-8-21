@@ -9,6 +9,8 @@ import {
   ScrollView,
   Alert,
   Linking,
+  Image,
+  Modal,
 } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +22,11 @@ import ProofOfDeliveryModal from "../ProofOfDeliveryModal";
 import DeliveryPermitsModal from "../DeliveryPermitsModal";
 import CargoChecklistModal from "../CargoChecklistModal";
 import { formatShortAddress } from "../../utils/address";
+import { resolveStorageUrl } from "../../utils/imageUrl";
+
+const NGROK_IMAGE_HEADERS = {
+  "ngrok-skip-browser-warning": "true",
+};
 
 const SCREEN_HEIGHT = Dimensions.get("window").height;
 // Cap expanded sheet cleanly below Header + RoutePreview + Weather row (~195px top clearance)
@@ -69,6 +76,8 @@ export default function NavigationInfoSheet({
     useState(false);
   const [cargoChecklistStage, setCargoChecklistStage] =
     useState(null);
+  const [locationPhotoModalOpen, setLocationPhotoModalOpen] =
+    useState(false);
 
   const updatePodVisible = (nextVisible) => {
     setPodVisible(nextVisible);
@@ -291,6 +300,120 @@ export default function NavigationInfoSheet({
             <Ionicons name="warning" size={17} color="#D62B2B" />
             <Text style={styles.warningText}>Remaining balance: {delivery.balance}</Text>
           </View>
+
+          {(delivery.driverNotes || delivery.locationPhotoUrl || delivery.request?.driver_notes || delivery.request?.location_photo_url || delivery.request?.location_photo_path) && (() => {
+            const notes = delivery.driverNotes || delivery.request?.driver_notes;
+            const photoUrl = resolveStorageUrl(
+              delivery.locationPhotoUrl ||
+                delivery.request?.location_photo_url ||
+                delivery.request?.location_photo_path
+            );
+            return (
+              <View
+                style={{
+                  backgroundColor: "#FFFBEB",
+                  borderWidth: 1,
+                  borderColor: "#FCD34D",
+                  borderRadius: 10,
+                  padding: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                  <Ionicons name="document-text-outline" size={15} color="#B45309" />
+                  <Text style={{ fontSize: 11, fontWeight: "800", color: "#B45309", letterSpacing: 0.4 }}>
+                    DRIVER NOTES FROM CUSTOMER
+                  </Text>
+                </View>
+                {notes ? (
+                  <Text style={{ fontSize: 12.5, color: "#451A03", lineHeight: 18 }}>
+                    {notes}
+                  </Text>
+                ) : null}
+                {photoUrl ? (
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => setLocationPhotoModalOpen(true)}
+                    style={{
+                      marginTop: notes ? 8 : 4,
+                      borderRadius: 8,
+                      overflow: "hidden",
+                      borderWidth: 1,
+                      borderColor: "#FDE68A",
+                      backgroundColor: "#FFFFFF",
+                    }}
+                  >
+                    <Image
+                      source={{ uri: photoUrl, headers: NGROK_IMAGE_HEADERS }}
+                      style={{ width: "100%", height: 110, resizeMode: "cover" }}
+                    />
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 5,
+                        paddingVertical: 5,
+                        backgroundColor: "#EFF6FF",
+                      }}
+                    >
+                      <Ionicons name="expand-outline" size={12} color="#1D4ED8" />
+                      <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#1D4ED8" }}>
+                        Tap to view full location photo
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            );
+          })()}
+
+          {(() => {
+            const modalPhotoUrl = resolveStorageUrl(
+              delivery.locationPhotoUrl ||
+                delivery.request?.location_photo_url ||
+                delivery.request?.location_photo_path
+            );
+            if (!modalPhotoUrl) return null;
+            return (
+              <Modal
+                visible={locationPhotoModalOpen}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setLocationPhotoModalOpen(false)}
+              >
+                <View
+                  style={{
+                    flex: 1,
+                    backgroundColor: "rgba(0,0,0,0.9)",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    padding: 16,
+                  }}
+                >
+                  <TouchableOpacity
+                    onPress={() => setLocationPhotoModalOpen(false)}
+                    style={{
+                      position: "absolute",
+                      top: 46,
+                      right: 20,
+                      zIndex: 10,
+                      backgroundColor: "rgba(255,255,255,0.18)",
+                      borderRadius: 20,
+                      padding: 8,
+                    }}
+                  >
+                    <Ionicons name="close" size={26} color="#FFFFFF" />
+                  </TouchableOpacity>
+                  <Image
+                    source={{ uri: modalPhotoUrl, headers: NGROK_IMAGE_HEADERS }}
+                    style={{ width: "100%", height: "75%" }}
+                    resizeMode="contain"
+                  />
+                </View>
+              </Modal>
+            );
+          })()}
 
           <View style={styles.routeItem}>
             <View style={styles.routeIcon}>

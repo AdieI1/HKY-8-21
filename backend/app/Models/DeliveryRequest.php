@@ -22,6 +22,8 @@ class DeliveryRequest extends Model
         'dropoff_lng',
         'receiver_name',
         'receiver_phone',
+        'driver_notes',
+        'location_photo_path',
         'distance_km',
         'total_price',
         'vip_voucher_amount',
@@ -60,7 +62,24 @@ class DeliveryRequest extends Model
     protected $appends = [
         'payment_receipt_url',
         'item_permit_url',
+        'location_photo_url',
     ];
+
+    public function getLocationPhotoUrlAttribute()
+    {
+        if (!$this->location_photo_path) {
+            return null;
+        }
+        if (str_starts_with($this->location_photo_path, 'http://') || str_starts_with($this->location_photo_path, 'https://')) {
+            return str_replace('/api/storage/', '/storage/', $this->location_photo_path);
+        }
+        $cleanPath = ltrim(preg_replace('#^/?storage/#', '', $this->location_photo_path), '/');
+        if (request()) {
+            return request()->getSchemeAndHttpHost() . '/storage/' . $cleanPath;
+        }
+        $url = url('storage/' . $cleanPath);
+        return str_replace('/api/storage/', '/storage/', $url);
+    }
 
     public function getPaymentReceiptUrlAttribute()
     {

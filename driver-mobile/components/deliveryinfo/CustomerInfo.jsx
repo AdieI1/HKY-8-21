@@ -1,15 +1,28 @@
-import React from "react";
+import React, { useState } from "react";
 import {
     StyleSheet,
     View,
     Text,
+    Image,
+    TouchableOpacity,
+    Modal,
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { resolveStorageUrl } from "../../utils/imageUrl";
+
+const NGROK_IMAGE_HEADERS = {
+    "ngrok-skip-browser-warning": "true",
+};
 
 export default function CustomerInfo({ delivery }) {
+    const [photoModalVisible, setPhotoModalVisible] = useState(false);
     const request = delivery?.request;
     const customer = request?.customer;
+    const driverNotes = request?.driver_notes || null;
+    const locationPhotoUrl = resolveStorageUrl(
+        request?.location_photo_url || request?.location_photo_path
+    );
 
     // Request ID from backend
     const requestId =
@@ -134,6 +147,58 @@ export default function CustomerInfo({ delivery }) {
                 </View>
             )}
 
+            {/* Customer Notes for Driver & Location Photo */}
+            {(driverNotes || locationPhotoUrl) ? (
+                <View style={styles.notesBox}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                        <Ionicons name="document-text-outline" size={16} color="#B45309" />
+                        <Text style={styles.notesLabel}>CUSTOMER NOTES FOR DRIVER</Text>
+                    </View>
+                    {driverNotes ? (
+                        <Text style={styles.notesText}>{driverNotes}</Text>
+                    ) : null}
+                    {locationPhotoUrl ? (
+                        <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() => setPhotoModalVisible(true)}
+                            style={styles.photoThumbWrap}
+                        >
+                            <Image
+                                source={{ uri: locationPhotoUrl, headers: NGROK_IMAGE_HEADERS }}
+                                style={styles.photoThumb}
+                            />
+                            <View style={styles.photoCaptionRow}>
+                                <Ionicons name="expand-outline" size={13} color="#1D4ED8" />
+                                <Text style={styles.photoCaptionText}>Tap to enlarge location photo</Text>
+                            </View>
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+            ) : null}
+
+            {locationPhotoUrl ? (
+                <Modal
+                    visible={photoModalVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setPhotoModalVisible(false)}
+                >
+                    <View style={styles.photoModalOverlay}>
+                        <TouchableOpacity
+                            style={styles.photoModalClose}
+                            onPress={() => setPhotoModalVisible(false)}
+                        >
+                            <Ionicons name="close" size={26} color="#FFFFFF" />
+                        </TouchableOpacity>
+                        <Image
+                            source={{ uri: locationPhotoUrl, headers: NGROK_IMAGE_HEADERS }}
+                            style={styles.photoModalImage}
+                            resizeMode="contain"
+                        />
+                    </View>
+                </Modal>
+            ) : null}
+
         </View>
     );
 }
@@ -227,5 +292,80 @@ const styles = StyleSheet.create({
     balance: {
         color: "#3E8C22",
         fontWeight: "700",
+    },
+
+    notesBox: {
+        marginTop: 10,
+        backgroundColor: "#FFFBEB",
+        borderWidth: 1,
+        borderColor: "#FCD34D",
+        borderRadius: 10,
+        padding: 10,
+    },
+
+    notesLabel: {
+        fontSize: 11,
+        fontWeight: "800",
+        color: "#B45309",
+        letterSpacing: 0.4,
+    },
+
+    notesText: {
+        fontSize: 13,
+        color: "#451A03",
+        lineHeight: 19,
+    },
+
+    photoThumbWrap: {
+        marginTop: 8,
+        borderRadius: 8,
+        overflow: "hidden",
+        borderWidth: 1,
+        borderColor: "#FDE68A",
+        backgroundColor: "#FFFFFF",
+    },
+
+    photoThumb: {
+        width: "100%",
+        height: 135,
+        resizeMode: "cover",
+    },
+
+    photoCaptionRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 5,
+        paddingVertical: 6,
+        backgroundColor: "#EFF6FF",
+    },
+
+    photoCaptionText: {
+        fontSize: 12,
+        fontWeight: "700",
+        color: "#1D4ED8",
+    },
+
+    photoModalOverlay: {
+        flex: 1,
+        backgroundColor: "rgba(0,0,0,0.9)",
+        justifyContent: "center",
+        alignItems: "center",
+        padding: 16,
+    },
+
+    photoModalClose: {
+        position: "absolute",
+        top: 46,
+        right: 20,
+        zIndex: 10,
+        backgroundColor: "rgba(255,255,255,0.18)",
+        borderRadius: 20,
+        padding: 8,
+    },
+
+    photoModalImage: {
+        width: "100%",
+        height: "75%",
     },
 });

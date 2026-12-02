@@ -46,6 +46,8 @@ export default function RequestSheet({
   const [dropoff, setDropoff] = useState(null);
   const [receiverName, setReceiverName] = useState("");
   const [receiverPhone, setReceiverPhone] = useState("");
+  const [driverNotes, setDriverNotes] = useState("");
+  const [locationPhoto, setLocationPhoto] = useState(null);
   const [cargo, setCargo] = useState({});
   const [payment, setPayment] = useState({});
   const [distanceKm, setDistanceKm] = useState(0);
@@ -86,6 +88,9 @@ export default function RequestSheet({
       else if (initialDraft.receiver_name) setReceiverName(initialDraft.receiver_name);
       if (initialDraft.receiverPhone) setReceiverPhone(initialDraft.receiverPhone);
       else if (initialDraft.receiver_phone) setReceiverPhone(initialDraft.receiver_phone);
+      if (initialDraft.driverNotes) setDriverNotes(initialDraft.driverNotes);
+      else if (initialDraft.driver_notes) setDriverNotes(initialDraft.driver_notes);
+      if (initialDraft.locationPhoto) setLocationPhoto(initialDraft.locationPhoto);
       if (initialDraft.cargo) setCargo(initialDraft.cargo);
       if (initialDraft.payment) setPayment(initialDraft.payment);
       if (initialDraft.schedule) setSchedule(initialDraft.schedule);
@@ -96,6 +101,8 @@ export default function RequestSheet({
           if (progress.dropoff) setDropoff(progress.dropoff);
           if (progress.receiverName) setReceiverName(progress.receiverName);
           if (progress.receiverPhone) setReceiverPhone(progress.receiverPhone);
+          if (progress.driverNotes) setDriverNotes(progress.driverNotes);
+          if (progress.locationPhoto) setLocationPhoto(progress.locationPhoto);
           if (progress.cargo) setCargo(progress.cargo);
           if (progress.payment) setPayment(progress.payment);
           if (progress.schedule) setSchedule(progress.schedule);
@@ -110,7 +117,7 @@ export default function RequestSheet({
 
   // Auto-save form fields in progress so crashes/exits preserve user data
   useEffect(() => {
-    const hasData = pickup || dropoff || receiverName || receiverPhone || cargo.cargoName || cargo.cargoType || cargo.weight;
+    const hasData = pickup || dropoff || receiverName || receiverPhone || driverNotes || locationPhoto || cargo.cargoName || cargo.cargoType || cargo.weight;
     if (hasData) {
       const timer = setTimeout(() => {
         saveActiveProgress({
@@ -118,6 +125,8 @@ export default function RequestSheet({
           dropoff,
           receiverName,
           receiverPhone,
+          driverNotes,
+          locationPhoto,
           cargo,
           payment,
           schedule,
@@ -126,7 +135,7 @@ export default function RequestSheet({
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [pickup, dropoff, receiverName, receiverPhone, cargo, payment, schedule, distanceKm]);
+  }, [pickup, dropoff, receiverName, receiverPhone, driverNotes, locationPhoto, cargo, payment, schedule, distanceKm]);
 
   const pricing = useMemo(() => {
     const distanceFee = Number(distanceKm || 0) * 80;
@@ -204,6 +213,8 @@ export default function RequestSheet({
       dropoff_lng: dropoff?.longitude ?? null,
       receiver_name: receiverName || null,
       receiver_phone: receiverPhone || null,
+      driver_notes: driverNotes?.trim() || null,
+      location_photo: locationPhoto || null,
       distance_km: distanceKm,
       total_price: pricing.total,
       payment_term: paymentTermMap[payment.paymentTerm] || null,
@@ -280,6 +291,8 @@ export default function RequestSheet({
         dropoff,
         receiverName,
         receiverPhone,
+        driverNotes,
+        locationPhoto,
         cargo,
         payment,
         schedule,
@@ -360,6 +373,10 @@ export default function RequestSheet({
             if (key === "receiverName") setReceiverName(val);
             if (key === "receiverPhone") setReceiverPhone(val);
           }}
+          driverNotes={driverNotes}
+          locationPhoto={locationPhoto}
+          onDriverNotesChange={setDriverNotes}
+          onLocationPhotoChange={setLocationPhoto}
         />
 
         <OverviewSection
